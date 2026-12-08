@@ -17,7 +17,6 @@ export class AssistantWorkflow extends WorkflowEntrypoint<Env, WorkflowParams> {
     try {
       await step.do('mark-running', () => call('/internal/task-result', { taskId, status: 'running' }).then(() => true));
       const snapshot = await step.do('load-context', async () => (await call(`/internal/context?taskId=${encodeURIComponent(taskId)}`)).json<{ context: string; revision: number }>());
-      // Bounded, read-only agent stage. Retrying may incur another model charge but cannot repeat external writes.
       const result = await step.do('run-agent', { retries: { limit: 2, delay: '10 seconds', backoff: 'exponential' }, timeout: '5 minutes' },
         () => kind === 'dream' ? dream(this.env, snapshot.context) : runAssistant(this.env, prompt, snapshot.context));
       await step.do('save-result', () => call('/internal/task-result', { taskId, status: 'completed', result }).then(() => true));

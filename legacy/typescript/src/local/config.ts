@@ -1,10 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-/** Load only application settings; never return credential values in status APIs. */
 export function loadLocalConfig(root = process.cwd()) {
   let file = '';
-  try { file = readFileSync(resolve(root, '.dev.vars'), 'utf8'); } catch { /* Env-only configuration is supported. */ }
+  try { file = readFileSync(resolve(root, '.dev.vars'), 'utf8'); } catch {}
   const values: Record<string, string> = {};
   for (const line of file.split(/\r?\n/)) {
     const match = /^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);

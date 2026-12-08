@@ -206,8 +206,6 @@ class MCPTests(OfflineAsyncCase):
 
 class MCPProtocolTests(OfflineAsyncCase):
     async def test_real_sdk_streamable_http_initialize_discover_and_call(self):
-        # Real MCP client and FastMCP server exchange HTTP/JSON-RPC through the
-        # ASGI transport. No canned session methods or external account is used.
         from mcp.server.fastmcp import FastMCP
         from mcp.server.transport_security import TransportSecuritySettings
         server = FastMCP('Protocol fixture', stateless_http=True, json_response=True,

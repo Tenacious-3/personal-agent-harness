@@ -1,4 +1,3 @@
-/** Pure domain rules. Storage and execution adapters must enforce these too. */
 export type Provenance = "explicit" | "inferred";
 
 export interface MemoryCandidate {
@@ -32,7 +31,6 @@ export function validateMemoryCandidate(candidate: MemoryCandidate): void {
     throw new Error("Memory confidence must be between 0 and 1");
 }
 
-/** Caller must compare-and-swap this revision in the same storage transaction. */
 export function applyMemoryRevision(
   snapshot: MemorySnapshot,
   expectedRevision: number,
@@ -47,7 +45,6 @@ export function applyMemoryRevision(
     if (seen.has(candidate.key)) throw new Error(`Duplicate memory key: ${candidate.key}`);
     seen.add(candidate.key);
     const existing = next.get(candidate.key);
-    // A synthesis cannot silently downgrade something the user explicitly stated.
     if (existing?.provenance === "explicit" && candidate.provenance === "inferred") continue;
     next.set(candidate.key, { ...candidate, sourceIds: [...candidate.sourceIds], updatedAt: now });
   }
@@ -64,12 +61,10 @@ export interface ContextInput {
   goal?: string;
   summary?: string;
   recentMessages: ContextMessage[];
-  /** Already retrieved/ranked memories; no semantic retrieval happens here. */
   memories: MemoryRecord[];
   maxChars?: number;
 }
 
-/** A deterministic character budget, not a tokenizer or a model token guarantee. */
 export function buildContext(input: ContextInput): string {
   const budget = input.maxChars ?? 24000;
   if (!Number.isInteger(budget) || budget < 128) throw new Error("Context budget must be an integer >= 128");
@@ -85,7 +80,6 @@ export function buildContext(input: ContextInput): string {
     used += 2 + text.length;
     return true;
   };
-  // Preserve the newest complete messages first; do not cut a message halfway.
   const recent: string[] = [];
   for (const message of [...input.recentMessages].reverse()) {
     const line = `${message.role.toUpperCase()}: ${message.content}`;
@@ -123,7 +117,6 @@ export interface ScheduleInput {
   runAt?: string;
 }
 
-/** Five-field numeric cron only. This validates syntax/ranges, not calendar feasibility. */
 export function validateCron(cron: string): void {
   const fields = cron.trim().split(/\s+/);
   const limits = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 6]] as const;

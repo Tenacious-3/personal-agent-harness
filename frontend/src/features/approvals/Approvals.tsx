@@ -68,10 +68,13 @@ function ReconcileAction({
 }
 
 export function Approvals({ api, recordId, recordKind, navigate }: { api: Api; recordId?: string; recordKind?: string; navigate: Navigate }) {
+  const [blocking, setBlocking] = useState(recordKind === "task");
+  const [pages, setPages] = useState<string[]>([]);
   const exactApproval = recordId && recordKind !== "task";
-  const resource = useResource(api, recordId
-    ? exactApproval ? `/approvals/${encodeURIComponent(recordId)}` : `/approvals?taskId=${encodeURIComponent(recordId)}`
-    : "/approvals", true);
+  const params = new URLSearchParams({ limit: "25", blocking: String(blocking) });
+  if (recordId && !exactApproval) params.set("taskId", recordId);
+  if (pages.length) params.set("before", pages[pages.length - 1]);
+  const resource = useResource(api, exactApproval ? `/approvals/${encodeURIComponent(recordId)}` : `/approvals?${params}`, true);
   const action = useAction(resource.reload);
   const items = exactApproval ? resource.data.id === recordId ? [resource.data] : [] : list(resource.data, "approvals");
   return (
@@ -89,6 +92,16 @@ export function Approvals({ api, recordId, recordKind, navigate }: { api: Api; r
           Approval is tied to the payload fingerprint below. Results report
           execution separately from your decision.
         </p>
+        {!exactApproval && <label className="native-field">
+          Approval history
+          <select value={blocking ? "blocking" : "all"} onChange={(event) => {
+            setBlocking(event.target.value === "blocking");
+            setPages([]);
+          }}>
+            <option value="all">All approvals</option>
+            <option value="blocking">Blocking and unresolved</option>
+          </select>
+        </label>}
       </Card>
       <section className="record-list">
         {!items.length && !resource.loading && (
@@ -166,6 +179,12 @@ export function Approvals({ api, recordId, recordKind, navigate }: { api: Api; r
           </article>
         ))}
       </section>
+      {!exactApproval && <div className="button-row">
+        {pages.length > 0 && <Button label="Newer approvals" isDisabled={resource.loading}
+          onClick={() => setPages((current) => current.slice(0, -1))} />}
+        {Boolean(resource.data.nextBefore) && <Button label="Older approvals" isDisabled={resource.loading}
+          onClick={() => setPages((current) => [...current, txt(resource.data.nextBefore)])} />}
+      </div>}
     </>
   );
 }

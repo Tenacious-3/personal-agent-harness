@@ -118,7 +118,6 @@ class MemoryDocuments:
               provenance=excluded.provenance,revision=excluded.revision,updated_at=excluded.updated_at''',
               (id_,path,path.casefold(),content,json.dumps(refs),provenance,revision,old['createdAt'] if old else now,now))
             document=self.read(id_)
-            # A correction does not retain superseded private claims in hidden versions.
             if owner: self.store.db.execute('DELETE FROM memory_document_versions WHERE document_id=?',(id_,))
             self.store.db.execute('INSERT INTO memory_document_versions VALUES(?,?,?)',(id_,revision,json.dumps(document)))
             self.store.db.execute('DELETE FROM memory_document_versions WHERE document_id=? AND revision<=?',(id_,revision-20))
@@ -138,8 +137,6 @@ class MemoryDocuments:
         return self.store._tx(work)
 
     def _hold_related_documents(self, old, corrected, correction_id, revision):
-        # Match a small set of changed names/terms only in inferred notes that
-        # cite the same evidence. The match is a review signal, not a semantic ruling.
         words = re.compile(r'[\w-]+')
         remaining = {word.casefold() for word in words.findall(corrected)}
         previous = {word.casefold() for word in words.findall(old['content']) if len(word) >= 5}

@@ -48,8 +48,6 @@ class RequestGuards:
                 await self._respond(send, 413, b'{"detail":"Request body too large"}', "application/json")
                 return
 
-        # Requests without a body do not need to be consumed before routing.
-        # This also avoids waiting on a client disconnect after a bodyless GET.
         if scope.get("method") in ("GET", "HEAD", "OPTIONS") and not headers.get(b"transfer-encoding"):
             async def safe_send(message: Message) -> None:
                 if message["type"] == "http.response.start":
@@ -66,8 +64,6 @@ class RequestGuards:
             await self.app(scope, receive, safe_send)
             return
 
-        # Buffer at most the configured limit before any route can act on the
-        # request. This also covers chunked requests with no Content-Length.
         parts: list[bytes] = []
         total = 0
         while True:
@@ -128,8 +124,6 @@ def _response(value) -> Response:
 
 def create_app(config: Config | None = None, runtime_factory: Callable | None = None) -> FastAPI:
     config = config or load_config()
-    # Lazy import lets configuration and static-serving tools load without the
-    # runtime's optional integrations initialized at module import time.
     if runtime_factory is None:
         from harness.application.runtime import Runtime
         runtime_factory = Runtime

@@ -1,6 +1,5 @@
 import { useId, type MouseEventHandler } from "react";
 
-/** Shared native controls keep every tool consistent with the chat workspace. */
 export function Button({ label, variant = "secondary", isDisabled, onClick }: {
   label: string; variant?: "primary" | "secondary" | "ghost";
   isDisabled?: boolean; onClick?: MouseEventHandler<HTMLButtonElement>;

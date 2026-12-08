@@ -19,7 +19,6 @@ def evaluate():
         conversation('The Montréal bicycle route crosses the Lachine canal.','MONTRÉAL bicycle')
         conversation('Report artifact is saved at reports/helios-q4.csv.','helios q4 csv')
         conversation('The oldest Atlas migration decision uses SQLite checkpoints.','Atlas migration checkpoints')
-        # Later messages must not hide the old decisions or dominate ranking.
         for i in range(1005):
             store.add_message('assistant',f'Routine status {i}: launch notes, report, migration and review still pending.')
         task=store.create_task({'prompt':'Review Zephyr budget','parentId':'synthetic-evaluation-team'})

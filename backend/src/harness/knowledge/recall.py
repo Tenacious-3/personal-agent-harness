@@ -2,7 +2,6 @@
 import re
 
 
-# All SQL fragments are constants. User-supplied IDs and FTS terms are parameters.
 SOURCES = {
     'message': ('messages', "role || ' conversation'", 'content', 'created_at', '1'),
     'task': ('tasks', 'prompt', "prompt || char(10) || status || char(10) || coalesce(result,'') || char(10) || coalesce(error,'')", 'created_at', '1'),
@@ -18,10 +17,7 @@ SOURCE_TAGS = {'message': 1, 'task': 2, 'workflow': 3, 'memory': 4, 'action': 5,
 def initialize_recall(db):
     db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS recall_index USING fts5(kind UNINDEXED,source_id UNINDEXED,title,content,created_at UNINDEXED,tokenize='unicode61')")
     for kind, (table, title, content, created, condition) in SOURCES.items():
-        # Stable tags partition FTS rowids across tables. Direct rowid lookups
-        # avoid scanning every retained document on each update/backfill row.
         tag = SOURCE_TAGS[kind]
-        # A view centralizes source projections so updates and reads use identical text.
         db.execute(f'CREATE VIEW IF NOT EXISTS recall_source_{kind} AS SELECT rowid AS source_rowid,id,{title} AS title,{content} AS content,{created} AS created_at FROM {table} WHERE {condition}')
         db.executescript(f'''
         CREATE TRIGGER IF NOT EXISTS recall_{kind}_added AFTER INSERT ON {table} BEGIN

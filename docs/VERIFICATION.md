@@ -1,30 +1,33 @@
 # Verification ledger
 
-## Current verification index — November 25, 2026
+## Current verification index — December 8, 2026
 
-The `codex/fix-audit-backlog` work starts from `origin/main` at `fdb5655`.
-That baseline includes local side conversations, saved workflow teams, sourced
-memory documents, MCP grants, and the native SQLite directory for Docker.
+- **Release baseline** — main at `70e4a55` (November 28) includes durable chat
+  turns, retained task and approval queries, workspace backup, Docker browser
+  sign-in and incremental memory projection. [Merged reliability work](https://github.com/Tenacious-3/personal-agent-harness/pull/32) · [Docker sign-in](https://github.com/Tenacious-3/personal-agent-harness/pull/33) · [Memory projection](https://github.com/Tenacious-3/personal-agent-harness/pull/34)
+- **Fixture verification** — the projection PR passed the Ubuntu Validate
+  workflow. Its jobs build the frontend, run the Python suite and eight
+  Chromium scenarios, and exercise authenticated HTTP, approvals, scheduling,
+  browser policy and SQLite persistence through Docker recreation.
+  [Validate run](https://github.com/Tenacious-3/personal-agent-harness/actions/runs/46165361605)
+- **Live model and browser** — the historical live runs below record GPT-6 Luna,
+  public browser navigation, memory recall, scheduled delivery and a four-agent
+  workflow at their tested revisions.
+- **Real accounts** — the PR fixtures use synthetic credentials and responses.
+  Google and MCP consent and destination access require checks with individual
+  accounts and grants.
+- **Deployment** — the container gate covers local Docker. Hosted Cloudflare
+  work remains deferred. [Cloudflare adapter conformance](https://github.com/Tenacious-3/personal-agent-harness/issues/28)
+- **Open product work** — [daily dream files](https://github.com/Tenacious-3/personal-agent-harness/issues/9),
+  [assistant context import](https://github.com/Tenacious-3/personal-agent-harness/issues/10)
+  and the [prioritized audit backlog](https://github.com/Tenacious-3/personal-agent-harness/issues/30).
 
-- The isolated browser scenarios cover chat recovery after a dropped response,
-  cancellation, draft recovery, retained task and approval navigation, owner
-  document review, and reopening a restored conversation from a separate workspace.
-- The container gate exercises authenticated HTTP, exact approval and replay
-  protection, scheduling, dedicated Chromium policy, and the persistent SQLite
-  bind through restart and container recreation. Run it on Linux/WSL with
-  `python3 scripts/container-smoke.py --build --bind-database`.
-- Local fixtures use real application code, Chromium and SQLite with synthetic
-  responses. The dated live model and browser observations below apply to their
-  recorded versions. Current real-account consent and hosted deployment require
-  separate verification.
-- [Daily dreams](https://github.com/Tenacious-3/personal-agent-harness/issues/9),
-  [context import](https://github.com/Tenacious-3/personal-agent-harness/issues/10),
-  [Docker manual takeover](https://github.com/Tenacious-3/personal-agent-harness/issues/24),
-  and [Cloudflare adapter conformance](https://github.com/Tenacious-3/personal-agent-harness/issues/28)
-  are tracked independently.
+Run `python3 scripts/container-smoke.py --build --bind-database` on Linux/WSL
+to repeat the local Docker gate. From a clean checkout, run
+`python scripts/build-project-guide.py --check` to verify the offline guide.
 
-The sections below record earlier runs using the commands and capabilities of
-their respective versions.
+The remaining sections are historical. Their results and outstanding checks
+refer to the versions tested at the time.
 
 ## Google Workspace expansion — November 13, 2026
 

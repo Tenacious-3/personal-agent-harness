@@ -60,12 +60,12 @@ def _pid_is_alive(pid):
         kernel32=ctypes.WinDLL('kernel32',use_last_error=True)
         kernel32.OpenProcess.argtypes=(wintypes.DWORD,wintypes.BOOL,wintypes.DWORD)
         kernel32.OpenProcess.restype=wintypes.HANDLE
-        handle=kernel32.OpenProcess(0x1000,False,pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle: return ctypes.get_last_error()==5  # inaccessible is conservatively treated as live
+        handle=kernel32.OpenProcess(0x1000,False,pid)
+        if not handle: return ctypes.get_last_error()==5
         try:
             code=wintypes.DWORD()
             if not kernel32.GetExitCodeProcess(handle,ctypes.byref(code)): return True
-            return code.value==259  # STILL_ACTIVE
+            return code.value==259
         finally: kernel32.CloseHandle(handle)
     try: os.kill(pid,0)
     except ProcessLookupError: return False
@@ -406,6 +406,29 @@ class LocalStore:
     def get_approval(self,id):
         r=self.db.execute('SELECT * FROM approvals WHERE id=?',(id,)).fetchone(); return self._approval(r) if r else None
     def list_approvals(self,limit=100): return [self._approval(r) for r in self._rows('SELECT * FROM approvals ORDER BY created_at DESC,rowid DESC LIMIT ?',max(1,min(1000,limit)))]
+
+    def approval_page(self, *, task_id=None, blocking=False, before=None, limit=100):
+        filters = []
+        parameters = []
+        if task_id:
+            filters.append('task_id=?')
+            parameters.append(task_id)
+        if blocking:
+            filters.append("""(status IN ('executing','uncertain')
+                OR (status IN ('pending','approved') AND expires_at>?))""")
+            parameters.append(_now())
+        if before:
+            cursor = self.db.execute('SELECT created_at,rowid FROM approvals WHERE id=?', (before,)).fetchone()
+            if not cursor:
+                raise ValueError('Approval page cursor not found')
+            filters.append('(created_at,rowid)<(?,?)')
+            parameters.extend(cursor)
+        where = ' WHERE ' + ' AND '.join(filters) if filters else ''
+        limit = max(1, min(100, int(limit)))
+        rows = self._rows('SELECT * FROM approvals' + where + ' ORDER BY created_at DESC,rowid DESC LIMIT ?',
+                          *parameters, limit + 1)
+        return dict(approvals=[self._approval(row) for row in rows[:limit]],
+                    nextBefore=rows[limit - 1]['id'] if len(rows) > limit else None)
 
     def task_approvals(self, task_id):
         return [self._approval(row) for row in self._rows(

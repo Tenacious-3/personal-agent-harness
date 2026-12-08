@@ -134,7 +134,7 @@ export function App() {
         {view==="Tasks"&&<Tasks api={api} navigate={setView} selected={id}/>}
         {view==="Workflows"&&<Workflows api={api} workflowId={id} navigate={setView}/>}
         {view==="Browser"&&<Browser api={api} token={token} navigate={setView}/>}
-        {view==="Approvals"&&<Approvals api={api} recordId={id} recordKind={kind} navigate={setView}/>}
+        {view==="Approvals"&&<Approvals key={JSON.stringify([kind, id])} api={api} recordId={id} recordKind={kind} navigate={setView}/>}
         {view==="Inbox"&&<Inbox api={api} navigate={setView}/>}
         {view==="Files"&&<Files api={api}/>}
         {view==="Connections"&&<Connections api={api} runtime={runtime} navigate={setView}/>}

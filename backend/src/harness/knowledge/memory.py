@@ -57,13 +57,11 @@ async def sync_memory_files(store, workspace, document_cache=None):
     report = {'files': wanted, 'writes': 0, 'revision': revision[0], 'retainedMessageLimit': 1000}
     matching = await workspace.matching_file_digests(expected)
     if revision != snapshot():
-        return report  # Runtime retries from the new database snapshot.
+        return report
 
     managed = store.get_setting('managedMemoryFiles') or []
     managed_docs = store.get_setting('managedDocumentFiles') or []
     tracked = set(managed) | set(managed_docs)
-    # Record new paths before publishing so a failed pass or concurrent
-    # forget can still remove them on the next pass.
     new_paths = set(wanted) - tracked
     if new_paths:
         store.set_setting('managedMemoryFiles', sorted(set(managed) | new_paths))
@@ -125,7 +123,6 @@ def build_context_packet(store, query='', session_id=None):
     section('SUMMARY', summary.get('text', ''), 1200)
     memories = store.list_memories(query)[:8] or store.list_memories()[:5]
     section('CURATED MEMORY', '\n'.join(json.dumps({k: m[k] for k in ('id','text','provenance','sourceIds','confidence')}, ensure_ascii=False) for m in memories), 1800)
-    # A bounded recent window; oversized turns leave room for other turns.
     recent = []
     recent_messages = store.list_messages(6, session_id=session_id)
     for message in recent_messages:

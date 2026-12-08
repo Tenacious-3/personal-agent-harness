@@ -20,7 +20,6 @@ coverage/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-# Temporary component-test databases and debug output
 /.tmp-debug*/
 /python-runtime-*/
 /tmp*/

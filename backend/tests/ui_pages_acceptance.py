@@ -161,7 +161,6 @@ class PagesUIAcceptance(unittest.TestCase):
                                     if artifact_dir and name in ("Goals", "Memory", "Files", "Connections", "Approvals"):
                                         page.screenshot(path=str(artifact_dir / f"{name.lower()}-{theme.lower()}-{width}.png"), full_page=True)
 
-                    # Desktop navigation is searchable, with an honest empty state.
                     page.set_viewport_size({"width": 1440, "height": 1000})
                     pages = page.get_by_role("complementary", name="Workspace pages", exact=True)
                     pages.get_by_label("Find a page", exact=True).fill("nothing-matches-this")
@@ -171,7 +170,6 @@ class PagesUIAcceptance(unittest.TestCase):
                     expect(page.get_by_role("heading", name="Files", exact=True)).to_be_visible()
                     expect(page.get_by_role("button", name="Folder reports", exact=False)).to_be_visible()
 
-                    # The mobile drawer must close via keyboard and restore focus.
                     page.set_viewport_size({"width": 390, "height": 844})
                     trigger = page.get_by_role("button", name="Show pages", exact=True)
                     trigger.click()

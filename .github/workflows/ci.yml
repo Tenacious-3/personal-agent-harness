@@ -67,7 +67,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # Only the historical Node-to-Python SQLite migration fixture needs Node.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -78,6 +77,8 @@ jobs:
       - run: uv sync --all-packages --locked
       - name: Reject tracked credential and runtime files
         run: python scripts/check-private-files.py
+      - name: Check that the offline project guide is current
+        run: python scripts/build-project-guide.py --check
       - run: uv run --locked --directory backend python -m compileall -q src
       - run: uv run --locked --directory backend python -m unittest discover -s tests -t . -v
       - name: Build Python distribution

@@ -31,7 +31,6 @@ class SessionStoreTests(unittest.TestCase):
                 self.assertEqual(chats.messages('legacy')['messages'][0]['id'],'old-id')
                 session=chats.create({'title':'Project Orion'})
                 store.add_message('user','New scoped message',session_id=session['id'])
-                # A historical writer can still use the five-column schema.
                 store.db.execute('INSERT INTO messages VALUES (?,?,?,?,?)',('raw-id','assistant','Raw legacy writer',None,2))
             finally: store.close()
             store=LocalStore(path)

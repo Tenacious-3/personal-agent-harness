@@ -25,8 +25,6 @@ def temporary_workspace():
     try:
         yield directory.name
     finally:
-        # Windows file scanners can briefly hold newly projected memory files.
-        # Keep cleanup mandatory, but tolerate a bounded release delay.
         for attempt in range(8):
             try:
                 directory.cleanup()
@@ -304,7 +302,6 @@ class SessionUIAcceptance(unittest.TestCase):
                             self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
                             page.set_viewport_size({"width": 1280, "height": 900})
 
-                            # A session ID saved by a different workspace must recover locally.
                             page.evaluate("sessionStorage.setItem('assistant.currentChat', 'missing-workspace-session')")
                             page.reload()
                             expect(selector).to_have_value("legacy")
@@ -314,7 +311,6 @@ class SessionUIAcceptance(unittest.TestCase):
                             self.assertEqual(len(sessions), 3)
                             self.assertTrue(any(item["id"] == first_id and item["title"] == "Trip planning" for item in sessions))
 
-                            # Saved teams are editable data until the user explicitly starts a run.
                             saved_team = api.post("/api/workflow-templates", json={
                                 "name": "Evidence team", "specialists": [
                                     {"role": "Evidence researcher", "prompt": "Find primary evidence."},

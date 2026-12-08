@@ -1,4 +1,3 @@
-/** Durable workflow definitions. Runtime tasks hold checkpoints and results. */
 export interface WorkflowNode { id: string; role: string; prompt: string; dependsOn: string[] }
 export interface WorkflowDefinition { prompt: string; nodes: WorkflowNode[]; output: string }
 export interface Workflow extends WorkflowDefinition { id: string; createdAt: number }

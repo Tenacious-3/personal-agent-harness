@@ -91,7 +91,7 @@ export function Chat({ api, model }: { api: Api; model: string }) {
     setCopied("");
     setLoadedSelection("");
     if (!selected) return;
-    try { sessionStorage.setItem(selectionKey, selected); } catch { /* Storage can be unavailable. */ }
+    try { sessionStorage.setItem(selectionKey, selected); } catch {}
     scrollToEnd.current = true;
   }, [api, selected]);
 

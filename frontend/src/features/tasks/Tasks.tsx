@@ -132,10 +132,13 @@ export function Tasks({
                   onClick={() => void action.run(() => api(`/tasks/${encodeURIComponent(txt(item.id))}/cancel`, {}))}
                 />}
                 {item.status === 'failed' && <Button
-                  label="Retry task (may use model tokens)" isDisabled={action.busy || item.requiresReconciliation === true}
+                  label="Retry task (may use model tokens)"
+                  isDisabled={action.busy || item.requiresReconciliation === true || item.requiresApprovalReview === true}
                   onClick={() => void action.run(() => api(`/tasks/${encodeURIComponent(txt(item.id))}/retry`, {}))}
                 />}
               </div>
+              {item.requiresApprovalReview === true && item.requiresReconciliation !== true && item.status === 'failed' &&
+                <Button label="Review pending actions before retrying" onClick={() => navigate("Approvals", txt(item.id), "task")} />}
               {item.requiresReconciliation === true && <Button label="Review action outcome before retrying" onClick={() => navigate("Approvals", txt(item.id), "task")} />}
               {Boolean(item.parentId) && selected && <Button label="Open parent task" onClick={() => navigate("Tasks", txt(item.parentId))} />}
               {item.kind === "dream" &&

@@ -14,8 +14,6 @@ from tests.ui_acceptance import ROOT,TOKEN,serve
 
 class DocumentUIAcceptance(unittest.TestCase):
     def test_agent_documents_owner_review_and_restart(self):
-        # CI controls decisions only. Every operation, file, request and revision
-        # below uses the real runtime; live model behavior is verified separately.
         async def runner(config,prompt,context,caps):
             doc_source=context.split('USER [')[-1].split(']')[0]
             refs=['message:'+doc_source]
@@ -68,8 +66,6 @@ class DocumentUIAcceptance(unittest.TestCase):
                             self.assertEqual(reviewed['revision'],3)
                             found=api.post('/api/recall/search',json={'query':'Owner correction'}).json()['results']
                             self.assertIn(reviewed['id'],[item['id'] for item in found])
-                    # Linux may retain the prior connection in TIME_WAIT. A new
-                    # listener tests durable state without relying on port reuse.
                     config.port=0
                     with serve(config,factory) as restarted:
                         with httpx.Client(base_url=restarted,trust_env=False,headers={'Authorization':'Bearer '+TOKEN}) as api:

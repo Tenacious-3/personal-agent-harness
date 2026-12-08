@@ -6,7 +6,6 @@ const SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.g
 interface Tokens { access_token: string; refresh_token?: string; expires_at: number; scope: string }
 interface ConnectorOptions { clientId?: string; clientSecret?: string; redirectUri: string; vaultPath: string; encryptionSecret: string; fetchImpl?: typeof fetch }
 
-/** Raw endpoints follow Google's web-server OAuth flow; secrets never leave this class. */
 export class GoogleConnector {
   private options: ConnectorOptions;
   private fetcher: typeof fetch;
@@ -116,7 +115,6 @@ export class GoogleConnector {
     const query = new URLSearchParams({ timeMin: new Date(start).toISOString(), timeMax: new Date(end).toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '50' });
     return this.api(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${query}`);
   }
-  /** Caller MUST bind this payload to a user-approved action before invocation. */
   async sendMail(input: { to: string; subject: string; body: string }) {
     if (!/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(input.to) || /[\r\n]/.test(input.to + input.subject) || input.subject.length > 500 || input.body.length > 50000) throw new Error('Invalid email recipient, subject, or body');
     const words: string[] = [];
@@ -130,7 +128,6 @@ export class GoogleConnector {
     const raw = Buffer.from(`To: ${input.to}\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(input.body).toString('base64').match(/.{1,76}/g)?.join('\r\n') ?? ''}`).toString('base64url');
     return this.api('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { method: 'POST', body: JSON.stringify({ raw }) });
   }
-  /** Caller MUST bind this payload to a user-approved action before invocation. */
   async createEvent(input: { summary: string; start: string; end: string; timeZone: string }) {
     if (!input.summary.trim() || input.summary.length > 500 || ![input.start, input.end].every(value => /(?:Z|[+-]\d{2}:\d{2})$/.test(value)) || !Number.isFinite(Date.parse(input.start)) || !Number.isFinite(Date.parse(input.end)) || Date.parse(input.end) <= Date.parse(input.start)) throw new Error('Invalid calendar event');
     try { new Intl.DateTimeFormat('en', { timeZone: input.timeZone }); } catch { throw new Error('Invalid calendar timezone'); }
@@ -150,7 +147,7 @@ export class GoogleConnector {
     }
     let revoked = false;
     if (tokens) {
-      try { const response = await this.fetcher('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: tokens.refresh_token ?? tokens.access_token }), signal: AbortSignal.timeout(10000) }); revoked = response.ok; } catch { /* Local credentials are removed even when offline. */ }
+      try { const response = await this.fetcher('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: tokens.refresh_token ?? tokens.access_token }), signal: AbortSignal.timeout(10000) }); revoked = response.ok; } catch {}
     }
     return { connected: false, revoked };
   }

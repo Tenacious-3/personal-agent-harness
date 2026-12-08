@@ -1,0 +1,6 @@
+---
+description: Keep repository code free of explanatory comments
+alwaysApply: true
+---
+
+Follow the coding convention in [AGENTS.md](../../AGENTS.md). Give a helper a descriptive name and document its rationale in the relevant project guide.

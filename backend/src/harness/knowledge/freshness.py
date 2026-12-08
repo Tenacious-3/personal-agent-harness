@@ -44,7 +44,6 @@ class FreshnessVerifier:
                 tab = None
                 try:
                     if (await self.runtime.browser.status()).get('manualControl'): raise ValueError('Browser is under manual control')
-                    # Read real content afresh; citation presence alone is insufficient.
                     tab = await self.runtime.browser.navigate(url)
                     if tab.get('status') is not None and not 200<=tab['status']<400: raise ValueError('Source returned an unsuccessful response')
                     snapshot = await self.runtime.browser.snapshot(tab['id'])

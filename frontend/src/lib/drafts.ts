@@ -43,7 +43,7 @@ export function createDraftStore(restore = true) {
     close() {
       closed = true;
       drafts.clear();
-      try { sessionStorage.removeItem(storageKey); } catch { /* Storage may be blocked. */ }
+      try { sessionStorage.removeItem(storageKey); } catch {}
       notify();
     },
   };

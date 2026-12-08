@@ -17,7 +17,6 @@ export interface AgentCapabilities {
   onEvidence?: (urls: string[]) => void;
 }
 
-/** A bounded SDK run. External writes are proposals executed by the approval broker. */
 export async function runAssistant(env: Pick<Env, 'OPENAI_API_KEY' | 'OPENAI_MODEL'>, input: string, context: string, capabilities?: AgentCapabilities): Promise<string> {
   if (env.OPENAI_MODEL && env.OPENAI_MODEL !== ASSISTANT_MODEL) {
     throw new Error('This assistant only supports gpt-6-luna. Remove or correct OPENAI_MODEL.');

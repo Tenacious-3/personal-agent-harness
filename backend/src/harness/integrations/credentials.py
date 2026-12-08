@@ -27,7 +27,6 @@ class CredentialCipher:
     def seal(self, value: dict[str, Any], context: str) -> dict[str, Any]:
         with self._lock:
             if self._crypt is None:
-                # dcrypt defaults to 1024-bit RSA; explicitly select 2048 bits.
                 self._crypt = TextCrypt(CryptKey(signature_strength=2))
             crypt = self._crypt
         protected_key = self._wrapper.encrypt(json.dumps({

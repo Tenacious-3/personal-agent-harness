@@ -117,7 +117,6 @@ class ProviderRegistry:
         try: value = json.loads(raw)
         except ValueError: raise ConnectorFailure('malformed', 'Provider returned invalid JSON') from None
         if isinstance(value, dict) and value.get('ok') is False: raise ValueError('Provider rejected operation; check membership and scopes')
-        # Defend against an upstream accidentally echoing an access token.
         if token: value = json.loads(json.dumps(value).replace(token, '[redacted]'))
         return value
     async def _request(self, provider, method, path, record, *, retry_read=False, **kwargs):

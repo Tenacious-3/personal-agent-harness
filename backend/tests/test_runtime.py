@@ -75,6 +75,23 @@ class RuntimeTests(OfflineAsyncCase):
         self.runtime.cancel_task(task['id'])
         self.assertEqual(store.get_approval(approval['id'])['status'], 'rejected')
 
+    async def test_failed_task_retry_waits_for_pending_approval(self):
+        store = self.runtime.store
+        task = store.create_task({'prompt': 'Failed task with a pending action'})
+        approval = store.create_approval({'taskId': task['id'], 'kind': 'skill.save',
+                                          'payload': {}, 'summary': 'Review action'})
+        store.update_task(task['id'], {'status': 'running'})
+        store.update_task(task['id'], {'status': 'failed'})
+        retry_path = f"/tasks/{task['id']}/retry"
+        status, error = await self.request(retry_path, {})
+        self.assertEqual(status, 409)
+        self.assertIn('Resolve pending approvals', error['error'])
+        self.assertTrue(self.runtime.inspect_task(task['id'])['requiresApprovalReview'])
+        store.decide_approval(approval['id'], 'rejected', approval['digest'])
+        status, retried = await self.request(retry_path, {})
+        self.assertEqual(status, 202)
+        self.assertEqual(retried['status'], 'queued')
+
     async def test_old_uncertain_approval_blocks_failed_task_retry(self):
         store = self.runtime.store
         task = store.create_task({'prompt': 'Failed task with uncertain delivery'})
@@ -97,6 +114,12 @@ class RuntimeTests(OfflineAsyncCase):
         parent = store.create_task({'prompt': 'Parent'})
         children = [await self.runtime.operate('delegate', {'prompt': f'Child {i}'}, parent) for i in range(3)]
         grandchild = store.create_task({'prompt': 'Existing nested task', 'parentId': children[1]['id']})
+        pending = store.create_approval({'taskId': children[1]['id'], 'kind': 'skill.save',
+                                         'payload': {}, 'summary': 'Undispatched descendant action'})
+        executing = store.create_approval({'taskId': grandchild['id'], 'kind': 'skill.save',
+                                           'payload': {}, 'summary': 'Descendant action in flight'})
+        store.decide_approval(executing['id'], 'approved', executing['digest'])
+        store.claim_execution(executing['id'])
         store.update_task(children[0]['id'], {'status': 'running'})
         store.update_task(children[0]['id'], {'status': 'completed', 'result': 'Retained child result'})
         for _ in range(1005):
@@ -123,6 +146,11 @@ class RuntimeTests(OfflineAsyncCase):
         self.assertEqual(store.get_task(children[0]['id'])['status'], 'completed')
         for task in [*children[1:], grandchild]:
             self.assertEqual(store.get_task(task['id'])['status'], 'cancelled')
+        self.assertEqual(store.get_approval(pending['id'])['status'], 'rejected')
+        self.assertEqual(store.get_approval(executing['id'])['status'], 'executing')
+        store.recover_interrupted()
+        self.assertEqual(store.get_approval(executing['id'])['status'], 'uncertain')
+        self.assertEqual(store.get_task(grandchild['id'])['status'], 'cancelled')
 
     async def test_provider_usage_details_are_recorded_without_changing_budget_counts(self):
         async def runner(config, prompt, context, caps):
@@ -426,13 +454,8 @@ store.close(); process.stdout.write(JSON.stringify({workflowId:workflow.id,memor
         ids = json.loads(result.stdout); calls = []
         async def runner(config, prompt, context, caps):
             calls.append(prompt); self.assertIn('Node checkpoint', prompt); caps.on_usage(5, 5); return 'Python resumed result'
-        # Copy the closed fixture bytes to a Python-created file. The restricted
-        # test host applies different access to Node-created SQLite files.
         restored = self.root / 'python-restored.sqlite'
         restored.write_bytes((self.root / 'assistant.sqlite').read_bytes())
-        # Antivirus/fixture file inspection may briefly hold the newly copied
-        # file on Windows. Failed initialization closes its connection before
-        # this bounded retry; persistent permission errors still fail the test.
         import sqlite3
         for attempt in range(8):
             try:

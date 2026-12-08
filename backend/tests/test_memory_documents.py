@@ -283,7 +283,6 @@ class DocumentRuntimeTests(OfflineAsyncCase):
             message=store.add_message('user','Keep source-linked context.')
             body=dict(path='memory/agent/private.md',content='Private retained note',sourceIds=['message:'+message['id']])
             doc=docs.save(body,privacy_revision=0)
-            # Simulate a crash after a real file write and before completing projection.
             await workspace.write(doc['path'],doc['content'])
             docs.remove(doc['id'],1)
             await sync_memory_files(store,workspace)

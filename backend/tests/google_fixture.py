@@ -78,8 +78,6 @@ class GoogleFixture:
         iv = bytes(range(12))
         sealed = AESGCM(hashlib.sha256(config.encryption_secret.encode()).digest()).encrypt(
             iv, json.dumps(value).encode(), None)
-        # Replace like the real vault: Windows can deny truncating a live vault
-        # file even when a sibling file can safely be replaced atomically.
         body = json.dumps({"version": 1, "iv": base64.b64encode(iv).decode(),
             "encrypted": base64.b64encode(sealed[:-16]).decode(), "tag": base64.b64encode(sealed[-16:]).decode()})
         fd, name = tempfile.mkstemp(dir=path.parent, suffix='.fixture')

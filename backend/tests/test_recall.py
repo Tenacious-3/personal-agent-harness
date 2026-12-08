@@ -73,7 +73,6 @@ class RecallTests(unittest.TestCase):
         self.assertEqual(self.recall.search('researchmarker')['results'][0]['kind'], 'workflow')
         self.assertEqual(self.recall.search('secretrequestmarker')['results'], [])
         self.assertEqual(self.recall.search('finishedresultmarker')['results'][0]['kind'], 'action')
-        # An event changing classification must disappear from the projection.
         self.store.db.execute("UPDATE events SET type='tool.requested' WHERE type='action.completed'")
         self.assertEqual(self.recall.search('finishedresultmarker')['results'], [])
 

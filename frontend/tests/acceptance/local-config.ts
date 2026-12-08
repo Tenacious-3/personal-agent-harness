@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Load only application settings; never return credential values in status APIs. */
 export function loadLocalConfig(
   root = process.env.HARNESS_ROOT ||
     fileURLToPath(new URL("../../../", import.meta.url)),
@@ -11,7 +10,6 @@ export function loadLocalConfig(
   try {
     file = readFileSync(resolve(root, ".dev.vars"), "utf8");
   } catch {
-    /* Env-only configuration is supported. */
   }
   const values: Record<string, string> = {};
   for (const line of file.split(/\r?\n/)) {

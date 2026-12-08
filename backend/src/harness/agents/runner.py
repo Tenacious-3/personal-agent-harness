@@ -27,8 +27,6 @@ def _citation_urls(value: Any) -> set[str]:
         if depth > 10 or visited >= 5000 or item is None:
             return
         visited += 1
-        # The SDK wraps Responses output in a ModelResponse dataclass, rather
-        # than a Pydantic response. Inspect its output without copying metadata.
         if is_dataclass(item) and hasattr(item, 'output'):
             visit(item.output, depth + 1)
             return
@@ -60,11 +58,11 @@ async def run_assistant(config: Any, prompt: str, context: str,
     caps = capabilities or AgentCapabilities()
 
     try:
-        from agents import (  # type: ignore[import-not-found]
+        from agents import (
             Agent, ModelSettings, OpenAIProvider, Runner, WebSearchTool,
             RunConfig, function_tool, set_tracing_disabled,
         )
-        from openai import AsyncOpenAI  # type: ignore[import-not-found]
+        from openai import AsyncOpenAI
     except ImportError as exc:
         raise RuntimeError("Install the OpenAI Agents SDK and OpenAI Python client.") from exc
 

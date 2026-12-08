@@ -60,7 +60,6 @@ def validate_browser_url(value: str) -> str:
         raise ValueError('Ambiguous browser URL characters are blocked')
     try:
         parsed = urlsplit(value)
-        # Accessing .port/.hostname validates malformed authority syntax.
         host = parsed.hostname
         _ = parsed.port
     except ValueError as exc:
@@ -249,7 +248,6 @@ class BrowserService:
                 try:
                     owner_active = self._page_ids.get(id(route.request.frame.page)) == self._manual_tab
                 except Exception:
-                    # A request without a frame cannot carry manual authorization.
                     pass
             if route.request.method not in ("GET", "HEAD", "OPTIONS") and not (self.mutations or self.visible or owner_active):
                 await route.abort("blockedbyclient")
@@ -347,7 +345,6 @@ class BrowserService:
     async def end_manual(self, lease):
         async with self._lock:
             self._check_manual(lease, allow_expired=True)
-            # Destroy the sign-in DOM before the assistant can observe a new page.
             await self._close_session()
 
     async def tabs(self) -> list[dict[str, str]]:
