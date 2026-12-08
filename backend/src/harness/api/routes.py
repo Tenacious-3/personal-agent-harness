@@ -58,7 +58,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route == '/tasks':
                 tasks = runtime.store.task_page(status=query.get('status'), parent_id=query.get('parentId'),
                                                query=query.get('q', ''), before=query.get('before'), limit=query.get('limit', 100))
-                tasks['tasks'] = [runtime.task_controls(task) if task['status'] == 'failed' else task for task in tasks['tasks']]
+                tasks['tasks'] = [runtime.task_controls(task) for task in tasks['tasks']]
                 return JSONResponse({**tasks, 'counts': runtime.store.task_counts()})
             if re.fullmatch(r'/tasks/[^/]+', route):
                 return JSONResponse(runtime.inspect_task(id_))
@@ -163,13 +163,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route == '/tasks': return JSONResponse(runtime.store.create_task(dict(prompt=text(body.get('prompt')), kind='dream' if body.get('kind') == 'dream' else 'task')), 202)
             if re.fullmatch(r'/tasks/[^/]+/cancel', route): return JSONResponse(runtime.cancel_task(id_))
             if re.fullmatch(r'/tasks/[^/]+/retry', route):
-                task = runtime.store.get_task(id_)
-                workflow_id = runtime.task_workflow_id(task) if task else None
-                if workflow_id: return JSONResponse(runtime.retry_workflow(workflow_id), 202)
-                if not task or task['status'] != 'failed': raise ValueError('Only a failed task can retry')
-                if runtime.store.has_task_approval(id_, ('uncertain', 'executing')): raise ValueError('Reconcile uncertain actions before retrying')
-                if runtime.store.has_task_approval(id_, ('pending', 'approved')): raise ValueError('Resolve pending approvals before retrying')
-                return JSONResponse(runtime.store.update_task(id_, {'status': 'queued', 'error': None}), 202)
+                return JSONResponse(runtime.retry_task(id_), 202)
             if route == '/actions': return JSONResponse(await runtime.propose_action(text(body.get('kind')), body.get('payload'), text(body.get('summary'))), 201)
             if re.fullmatch(r'/approvals/[^/]+/decision', route):
                 if body.get('decision') not in ('approved', 'rejected'): raise ValueError('Invalid approval decision')

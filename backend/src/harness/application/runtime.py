@@ -335,7 +335,14 @@ class Runtime:
         if operation == 'memory_search': return {'memories': self.store.list_memories(text(args.get('query'))), 'revision': self.store.revision()}
         if operation == 'tasks_read':
             if args.get('id'):
-                return self.inspect_task(text(args['id']))
+                result = self.inspect_task(text(args['id']))
+                truncated = []
+                for field, limit in (('prompt', 1200), ('result', 2000), ('error', 500)):
+                    value = result[field]
+                    if value and len(value) > limit:
+                        result[field] = value[:limit]
+                        truncated.append(field)
+                return {**result, 'truncatedFields': truncated}
             page = self.store.task_page(status=text(args.get('status')), parent_id=text(args.get('parentId')),
                                         query=text(args.get('query')), before=text(args.get('before')), limit=12)
             return {**page, 'tasks': [dict(id=t['id'], parentId=t['parentId'], status=t['status'],
@@ -468,12 +475,51 @@ class Runtime:
             raise ValueError('Task not found')
         return self.task_controls(task)
 
-    def task_controls(self, task):
+    def task_controls(self, task, *, workflow_tasks=None):
         workflow_id = self.task_workflow_id(task)
-        affected = [workflow_id, *(child['id'] for child in self.store.workflow_tasks(workflow_id))] if workflow_id else [task['id']]
-        return {**task,
-                'requiresApprovalReview': any(self.store.has_task_approval(task_id, ('pending', 'approved')) for task_id in affected),
-                'requiresReconciliation': any(self.store.has_task_approval(task_id, ('uncertain', 'executing')) for task_id in affected)}
+        target = task
+        stages = ()
+        if workflow_id:
+            if workflow_id != task['id']:
+                target = self.store.get_task(workflow_id)
+            stages = self.store.workflow_tasks(workflow_id) if workflow_tasks is None else workflow_tasks
+        affected = [target['id'], *(stage['id'] for stage in stages)]
+        approval = next((id_ for id_ in affected if self.store.has_task_approval(id_, ('pending', 'approved'))), None)
+        reconciliation = next((id_ for id_ in affected if self.store.has_task_approval(id_, ('uncertain', 'executing'))), None)
+        retry_blocked = self.task_retry_blocker(target, stages, approval, reconciliation, workflow_id)
+        terminal = ('completed', 'cancelled')
+        return {**task, 'workflowId': workflow_id,
+                'canCancel': task['status'] not in terminal and target['status'] not in terminal,
+                'canRetry': task['status'] == 'failed' and retry_blocked is None,
+                'retryBlockedReason': retry_blocked if task['status'] == 'failed' else None,
+                'requiresApprovalReview': approval is not None, 'approvalReviewTaskId': approval,
+                'requiresReconciliation': reconciliation is not None, 'reconciliationTaskId': reconciliation}
+
+    def task_retry_blocker(self, target, stages, approval, reconciliation, workflow_id):
+        if target['status'] != 'failed':
+            return 'Only a failed workflow can retry' if workflow_id else 'Only a failed task can retry'
+        if any(stage['id'] in self.active for stage in stages):
+            return 'Workflow agents are still finishing'
+        if any(stage['status'] == 'cancelled' for stage in stages):
+            return 'Cancelled workflow agents cannot retry'
+        if reconciliation:
+            return 'Reconcile uncertain actions before retrying'
+        if approval:
+            return 'Resolve pending approvals before retrying'
+        if any(stage['status'] == 'failed' and stage['attempts'] >= 3 for stage in stages):
+            return 'Workflow retry limit reached'
+        return None
+
+    def retry_task(self, task_id):
+        task = self.store.get_task(task_id)
+        if not task:
+            raise ValueError('Only a failed task can retry')
+        if workflow_id := self.task_workflow_id(task):
+            return self.retry_workflow(workflow_id)
+        controls = self.task_controls(task)
+        if not controls['canRetry']:
+            raise ValueError(controls['retryBlockedReason'] or 'Only a failed task can retry')
+        return self.store.update_task(task_id, {'status': 'queued', 'error': None})
 
     def task_workflow_id(self, task):
         if self.store.get_workflow(task['id']):
@@ -498,16 +544,11 @@ class Runtime:
     def retry_workflow(self, id_):
         workflow = self.store.get_workflow(id_)
         if not workflow: raise ValueError('Workflow not found')
-        if self.store.get_task(id_)['status'] != 'failed': raise ValueError('Only a failed workflow can retry')
+        root = self.store.get_task(id_)
         tasks = self.store.workflow_tasks(id_)
-        if any(t['id'] in self.active for t in tasks): raise ValueError('Workflow agents are still finishing')
-        if any(t['status'] == 'cancelled' for t in tasks): raise ValueError('Cancelled workflow agents cannot retry')
-        controls = self.task_controls(self.store.get_task(id_))
-        if controls['requiresReconciliation']:
-            raise ValueError('Reconcile uncertain actions before retrying')
-        if controls['requiresApprovalReview']:
-            raise ValueError('Resolve pending approvals before retrying')
-        if any(t['status'] == 'failed' and t['attempts'] >= 3 for t in tasks): raise ValueError('Workflow retry limit reached')
+        controls = self.task_controls(root, workflow_tasks=tasks)
+        if not controls['canRetry']:
+            raise ValueError(controls['retryBlockedReason'] or 'Only a failed workflow can retry')
         for task in tasks:
             if task['status'] == 'failed': self.store.update_task(task['id'], {'status': 'queued', 'error': None})
         self.store.update_task(id_, {'status': 'queued', 'error': None})
