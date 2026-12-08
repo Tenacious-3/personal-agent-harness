@@ -48,3 +48,15 @@ fixture test additionally uses Node 22.18+; normal backend execution does not.
 Smoke commands use real services and may incur model usage. Change dependencies
 with `uv add --package personal-assistant-harness-backend <package>` and commit
 both the manifest and root lockfile.
+
+## Owner corrections in memory documents
+
+When an owner replaces a claim, inferred notes that cite the same retained
+source and repeat superseded terms are held for review. This applies to new
+notes and revisions made after the correction, including after restart.
+Held notes stay available to the owner in Memory. Their text is withheld from
+agent reads, recall results, and projected files until the owner reviews it.
+
+Searching for superseded terms surfaces the current owner correction before
+historical excerpts. Detection uses source references and term fingerprints.
+Contradictions expressed without matching terms still need manual review.

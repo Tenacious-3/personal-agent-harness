@@ -1,4 +1,5 @@
 """Sourced agent-chosen Markdown documents; SQLite owns every readable copy."""
+import hashlib
 import json
 import re
 import time
@@ -6,6 +7,18 @@ import unicodedata
 from uuid import uuid4
 
 from harness.workspace.files import WorkspaceService
+
+
+_CLAIM_WORD = re.compile(r'[\w-]+')
+_MAX_CORRECTION_TERMS = 64
+
+
+def _claim_terms(text):
+    return {word.casefold() for word in _CLAIM_WORD.findall(text) if len(word) >= 2}
+
+
+def _term_digest(term):
+    return hashlib.sha256(term.encode('utf-8')).hexdigest()
 
 
 def initialize_documents(db):
@@ -20,6 +33,11 @@ def initialize_documents(db):
       CREATE TABLE IF NOT EXISTS retired_document_sources(reference TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS memory_document_review(
         document_id TEXT PRIMARY KEY, correction_id TEXT NOT NULL, correction_revision INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS memory_document_correction_terms(
+        source_ref TEXT NOT NULL,term_digest TEXT NOT NULL,correction_id TEXT NOT NULL,correction_revision INTEGER NOT NULL,
+        PRIMARY KEY(source_ref,term_digest,correction_id));
+      CREATE INDEX IF NOT EXISTS idx_document_correction_terms_owner ON memory_document_correction_terms(correction_id);
+      CREATE INDEX IF NOT EXISTS idx_document_correction_terms_digest ON memory_document_correction_terms(term_digest);
     ''')
 
 
@@ -133,21 +151,62 @@ class MemoryDocuments:
                     self._hold_related_documents(old, content, id_, revision)
                 self.store.db.execute("UPDATE settings SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) WHERE key='memory_revision'")
                 self.clear_summaries()
+            else:
+                correction = self._related_correction(refs, content)
+                if correction:
+                    self._hold_document(id_, *correction)
             return self.read(id_)
         return self.store._tx(work)
 
+    def _hold_document(self, id_, correction_id, revision):
+        self.store.db.execute('INSERT OR REPLACE INTO memory_document_review VALUES (?,?,?)',
+                              (id_, correction_id, revision))
+
     def _hold_related_documents(self, old, corrected, correction_id, revision):
-        words = re.compile(r'[\w-]+')
-        remaining = {word.casefold() for word in words.findall(corrected)}
-        previous = {word.casefold() for word in words.findall(old['content']) if len(word) >= 5}
-        removed = previous - remaining
-        if not removed or len(removed) > 8 or not old['sourceIds']:
-            return
+        remaining = _claim_terms(corrected)
+        self.store.db.executemany(
+            'DELETE FROM memory_document_correction_terms WHERE correction_id=? AND term_digest=?',
+            ((correction_id, _term_digest(term)) for term in remaining))
         refs = set(old['sourceIds'])
-        for row in self.store.db.execute("SELECT id,source_ids,content FROM memory_documents WHERE provenance='inferred' AND id<>?",(correction_id,)):
-            if refs.intersection(json.loads(row['source_ids'])) and removed.intersection(word.casefold() for word in words.findall(row['content'])):
-                self.store.db.execute('INSERT OR REPLACE INTO memory_document_review VALUES (?,?,?)',
-                                      (row['id'], correction_id, revision))
+        if not refs:
+            return
+        candidates = {word.casefold() for word in _CLAIM_WORD.findall(old['content'])
+                      if len(word) >= 5 or (len(word) >= 2 and (word.isupper() or any(c.isdigit() for c in word)))}
+        removed = sorted(candidates - remaining, key=lambda word: (-len(word), word))
+        removed = set(removed[:_MAX_CORRECTION_TERMS])
+        if not removed:
+            return
+        self.store.db.executemany('INSERT OR REPLACE INTO memory_document_correction_terms VALUES (?,?,?,?)',
+                                  ((ref, _term_digest(term), correction_id, revision) for ref in refs for term in removed))
+        for row in self.store.db.execute("SELECT id,source_ids,content FROM memory_documents WHERE provenance='inferred' AND id<>?", (correction_id,)):
+            if refs.intersection(json.loads(row['source_ids'])) and removed.intersection(_claim_terms(row['content'])):
+                self._hold_document(row['id'], correction_id, revision)
+
+    def _related_correction(self, refs, content):
+        if not refs:
+            return None
+        ref_parameters = ','.join('?' for _ in refs)
+        digests = json.dumps([_term_digest(term) for term in _claim_terms(content)])
+        row = self.store.db.execute(f"""
+            SELECT c.correction_id,c.correction_revision
+            FROM memory_document_correction_terms c
+            JOIN memory_documents d ON d.id=c.correction_id AND d.provenance='user_reviewed'
+            WHERE c.source_ref IN ({ref_parameters}) AND c.term_digest IN (SELECT value FROM json_each(?))
+            ORDER BY d.updated_at DESC,c.correction_revision DESC,c.correction_id LIMIT 1
+        """, (*refs, digests)).fetchone()
+        return tuple(row) if row else None
+
+    def corrections_for_query(self, query, limit):
+        digests = json.dumps([_term_digest(term) for term in _claim_terms(query)])
+        return self.store.db.execute("""
+            SELECT 'document' AS kind,d.id AS source_id,d.path AS title,d.updated_at AS created_at,
+                   substr(d.provenance || char(10) || d.content, 1, 600) AS excerpt
+            FROM memory_document_correction_terms c
+            JOIN memory_documents d ON d.id=c.correction_id AND d.provenance='user_reviewed'
+            WHERE c.term_digest IN (SELECT value FROM json_each(?))
+            GROUP BY d.id
+            ORDER BY count(DISTINCT c.term_digest) DESC,d.updated_at DESC,d.id LIMIT ?
+        """, (digests, limit)).fetchall()
 
     def clear_summaries(self):
         self.store.db.execute("DELETE FROM settings WHERE key IN ('conversationSummary','alignmentSynthesis') OR key LIKE 'conversationSummary:%' OR key LIKE 'dream:%'")
@@ -164,6 +223,7 @@ class MemoryDocuments:
     def purge(self,ids):
         for id_ in ids:
             self.store.db.execute('DELETE FROM memory_document_review WHERE document_id=?',(id_,))
+            self.store.db.execute('DELETE FROM memory_document_correction_terms WHERE correction_id=?',(id_,))
             self.store.db.execute('DELETE FROM memory_document_versions WHERE document_id=?',(id_,))
             self.store.db.execute('DELETE FROM memory_documents WHERE id=?',(id_,))
         if ids:
@@ -173,10 +233,14 @@ class MemoryDocuments:
     def invalidate(self,source_ids=(),phrases=(),retired_sources=()):
         """Remove all revisions of known derived copies when sources are corrected/forgotten."""
         sources={str(ref).removeprefix('message:') for ref in source_ids}
+        forgotten_terms = {_term_digest(term) for phrase in phrases if phrase for term in _claim_terms(phrase)}
+        self.store.db.executemany('DELETE FROM memory_document_correction_terms WHERE term_digest=?',
+                                  ((digest,) for digest in forgotten_terms))
         for ref in retired_sources:
             if ':' not in ref: ref='message:'+ref
             if ref.split(':')[0] in ('message','memory','task','workflow','event'):
                 self.store.db.execute('INSERT OR IGNORE INTO retired_document_sources VALUES(?)',(ref,))
+                self.store.db.execute('DELETE FROM memory_document_correction_terms WHERE source_ref=?',(ref,))
         affected=set()
         for row in self.store.db.execute('SELECT document_id,snapshot FROM memory_document_versions'):
             doc=json.loads(row['snapshot'])
