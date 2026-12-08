@@ -51,7 +51,6 @@ class AuthUIAcceptance(unittest.TestCase):
                     self.assertEqual(api_paths, ["/status"], "Invalid tokens must never mount connected views")
                     self.assertIsNone(page.evaluate("sessionStorage.getItem('harness-token')"))
 
-                    # Network failure is distinct from an authentication rejection.
                     page.route("**/api/status", lambda route: route.abort("connectionrefused"))
                     field.fill(TOKEN)
                     connect.click()
@@ -60,8 +59,6 @@ class AuthUIAcceptance(unittest.TestCase):
                     expect(connect).to_be_enabled()
                     page.unroute("**/api/status")
 
-                    # A held status response proves the token is not persisted early,
-                    # and both the field and button stay disabled during validation.
                     pending_status = []
                     page.route("**/api/status", lambda route: pending_status.append(route))
                     connect.click()
@@ -74,8 +71,6 @@ class AuthUIAcceptance(unittest.TestCase):
                     expect(page.get_by_label("Choose chat")).to_be_visible()
                     expect(page.get_by_role("button", name="Disconnect workspace", exact=True)).to_be_visible()
 
-                    # Keep one old-session response in flight, then reject a second
-                    # request from any view. It must immediately return to login.
                     pending_events = []
                     event_requests = []
 
@@ -100,8 +95,6 @@ class AuthUIAcceptance(unittest.TestCase):
                     expect(page.get_by_role("heading", name="Activity log", exact=True)).to_be_visible()
                     expect(page.get_by_role("button", name="Disconnect workspace", exact=True)).to_be_visible()
 
-                    # Same token, different session generation: the late rejection
-                    # must not sign out the successfully reconnected owner.
                     with page.expect_response(lambda response: response.url.endswith("/api/events") and response.status == 401):
                         pending_events.pop().fulfill(status=401, json={"error": "Unauthorized"})
                     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")

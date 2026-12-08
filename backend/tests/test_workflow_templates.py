@@ -62,7 +62,6 @@ class WorkflowTemplateTests(unittest.TestCase):
             data = sample()
             data["specialists"][0][field] = value
             invalid.append(data)
-        # Templates cannot carry custom dependency edges or cyclic graphs.
         data = sample()
         data["specialists"][0]["dependsOn"] = ["specialist-1"]
         invalid.append(data)

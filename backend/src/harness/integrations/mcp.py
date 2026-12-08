@@ -44,7 +44,6 @@ def _descriptor(tool, secret=''):
     schema = value.get('inputSchema')
     if not isinstance(schema, dict) or len(_json(schema).encode()) > 8000:
         raise ValueError('MCP tool schema exceeds the supported limit')
-    # Remote references must never trigger outbound schema fetches.
     def check(item, depth=0):
         if depth > 30: raise ValueError('MCP tool schema is too deeply nested')
         if isinstance(item, dict):
@@ -55,8 +54,6 @@ def _descriptor(tool, secret=''):
                     raise ValueError('External MCP schema references are unsupported')
             for key, child in item.items():
                 if key in ('properties', '$defs', 'definitions', 'dependentSchemas', 'dependencies') and isinstance(child, dict):
-                    # Property names are data: a tool argument called "pattern"
-                    # or "$ref" is not itself a regex/reference schema keyword.
                     for schema in child.values(): check(schema, depth + 1)
                 elif key not in ('default', 'examples', 'const', 'enum'):
                     check(child, depth + 1)
@@ -84,7 +81,6 @@ class _SecretFilter(logging.Filter):
     def filter(self, record):
         record.msg = record.getMessage().replace(self.secret, '[redacted]') if self.secret else record.getMessage()
         record.args = ()
-        # SDK exception traces can contain untrusted response bodies.
         record.exc_info = record.exc_text = None
         return True
 
@@ -97,8 +93,6 @@ class _PinnedTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request):
         if request.url != self.endpoint:
             raise ValueError('MCP endpoint changes are blocked')
-        # DNS was checked once and the socket connects to that exact address.
-        # TLS still verifies the registered hostname via SNI.
         extensions = {**request.extensions, 'sni_hostname': self.endpoint.host}
         pinned = httpx.Request(request.method, request.url.copy_with(host=self.address),
                                headers=request.headers, stream=request.stream, extensions=extensions)
@@ -213,7 +207,6 @@ class MCPRegistry:
                                 await session.initialize()
                                 yield session
         except Exception as error:
-            # Remote error text may echo credentials. Only fixed local errors escape.
             failure = transport_failure('MCP', error)
             if failure:
                 raise ConnectorFailure(failure.category, f'MCP operation failed. {failure}') from None
@@ -225,7 +218,7 @@ class MCPRegistry:
         async with self.lock:
             connection = self._load(identifier)
             connection.update(connectionId=secrets.token_hex(16), connected=False, grants={}, tools=[])
-            self._save(connection)  # Failed reconnect also revokes every old grant/approval.
+            self._save(connection)
             async with self._session(connection) as session:
                 listed = await session.list_tools()
                 tools = listed.tools
@@ -281,7 +274,6 @@ class MCPRegistry:
 
     async def _call(self, connection, bound):
         async with self._session(connection) as session:
-            # Detect remote schema changes immediately before execution, not only on reconnect.
             listed = await session.list_tools()
             if len(listed.tools) > 20 or listed.nextCursor: raise ValueError('MCP tool catalogue changed; reconnect')
             current = next((_descriptor(t, connection['token']) for t in listed.tools if t.name == bound['tool']), None)

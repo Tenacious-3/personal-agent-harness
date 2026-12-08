@@ -1,6 +1,3 @@
-# Keep the live local database and its WAL/SHM siblings on the owner's drive.
-# The original state volume still owns credentials, artifacts and Chromium.
-# Set HARNESS_DATABASE_DIR to a native local filesystem directory before use.
 services:
   app:
     environment:

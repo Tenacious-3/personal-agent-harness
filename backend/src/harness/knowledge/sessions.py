@@ -18,8 +18,6 @@ def initialize_sessions(db):
     now = int(time.time()*1000)
     db.execute('INSERT OR IGNORE INTO chat_sessions VALUES (?,?,0,?,?)',
                (DEFAULT_SESSION_ID, 'Earlier conversations', now, now))
-    # Unmapped legacy/Node-created rows belong to the earlier conversation.
-    # Keep the original messages schema intact for migration compatibility.
 
 
 def _title(value):

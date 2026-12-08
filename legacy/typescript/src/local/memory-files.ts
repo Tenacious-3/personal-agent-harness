@@ -1,7 +1,6 @@
 import type { LocalStore } from './store.ts';
 import type { WorkspaceService } from './workspace.ts';
 
-/** Human-readable projections; SQLite remains authoritative. No model-written system prompt. */
 export async function syncMemoryFiles(store: LocalStore, workspace: WorkspaceService) {
   const memories = store.listMemories();
   const curated = ['# Curated memory', '', `Revision: ${store.revision()}`, '', 'Edit memories through the Memory view so provenance and revisions stay consistent.', ''];
@@ -23,7 +22,6 @@ export async function syncMemoryFiles(store: LocalStore, workspace: WorkspaceSer
     const path = `memory/people/${person.id}.md`; wanted.add(path);
     await workspace.write(path, `# Person context\n\n${person.text}\n\nProvenance: ${person.provenance}\nSource IDs: ${person.sourceIds.join(', ')}\n`);
   }
-  // Delete only previously managed projections after regeneration. Never scan/delete arbitrary artifacts.
   const previous = store.getSetting<string[]>('managedMemoryFiles') ?? [];
   for (const path of previous) if (!wanted.has(path) && /^memory\/(daily\/\d{4}-\d{2}-\d{2}|people\/[a-f0-9-]+)\.md$/.test(path)) {
     await workspace.remove(path).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; });

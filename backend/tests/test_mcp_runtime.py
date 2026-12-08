@@ -63,5 +63,4 @@ class MCPRuntimeTests(OfflineAsyncCase):
         with self.assertRaisesRegex(ValueError, 'Unknown capability'):
             await self.runtime.operate('mcp_configure', {})
 
-# The fixture class is imported only to reuse setup, not as another collected suite.
 del RuntimeTests

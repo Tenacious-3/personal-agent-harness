@@ -23,7 +23,6 @@ export interface Event { id: string; type: string; taskId: string | null; detail
 export interface Usage { runId: string; day: string; reservedTokens: number; inputTokens: number; outputTokens: number; status: 'reserved' | 'completed' | 'failed'; createdAt: number; updatedAt: number }
 type Row = Record<string, unknown>;
 
-/** Canonical JSON binds approvals to their complete immutable action. */
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
@@ -49,7 +48,6 @@ function assertNoCredentialKeys(value: unknown): void {
   }
 }
 
-/** Local authoritative state. Synchronous transactions prevent check/write races. */
 export class LocalStore {
   private readonly db: DatabaseSync;
   private runtimeLease?: string;
@@ -178,7 +176,6 @@ export class LocalStore {
       return this.revision();
     });
   }
-  /** Forget managed derived copies; raw source messages are optional and reported. Not forensic erasure. */
   forgetMemory(id: string, includeSourceMessages = false) {
     return this.tx(() => {
       const row = this.rows('SELECT * FROM memories WHERE id=?', id)[0];
@@ -190,13 +187,11 @@ export class LocalStore {
         throw new Error('Cannot forget a claim while a related action is executing; wait for the outcome');
       this.exec('DELETE FROM memories WHERE id=?', id);
       this.exec('DELETE FROM memory_versions WHERE memory_id=?', id);
-      // Summaries and dream provenance are invalidated as a whole, not patched by the model.
       this.exec("DELETE FROM settings WHERE key IN ('conversationSummary','alignmentSynthesis') OR key LIKE 'dream:%'");
       for (const phrase of phrases) {
         if (!phrase) continue;
         for (const [table, columns] of [['tasks', ['prompt', 'result', 'error']], ['notifications', ['title', 'body']], ['goals', ['title', 'description']]] as const)
           for (const column of columns) this.exec(`UPDATE ${table} SET ${column}=replace(${column},?,'[forgotten]') WHERE instr(${column},?)>0`, phrase, phrase);
-        // Drop structured audit copies rather than risk producing malformed JSON by replacement.
         for (const workflow of this.listWorkflows()) {
           const definition = { prompt: workflow.prompt.replaceAll(phrase, '[forgotten]'), output: workflow.output, nodes: workflow.nodes.map(node => ({ ...node, role: node.role.replaceAll(phrase, '[forgotten]'), prompt: node.prompt.replaceAll(phrase, '[forgotten]') })) };
           this.exec('UPDATE workflows SET definition=? WHERE id=?', canonicalJson(definition), workflow.id);
@@ -296,7 +291,6 @@ export class LocalStore {
         if (exhausted) failed++; else requeued++;
       }
       const uncertain = Number(this.db.prepare("UPDATE approvals SET status='uncertain',error='Process stopped during action; reconcile before retry',updated_at=? WHERE status='executing'").run(Date.now()).changes);
-      // A possibly executed action must never cause its owning task to run again automatically.
       const held = Number(this.db.prepare("UPDATE tasks SET status='waiting_approval',error='An action outcome is uncertain; reconcile manually',updated_at=? WHERE id IN (SELECT task_id FROM approvals WHERE status='uncertain') AND status='queued'").run(Date.now()).changes);
       requeued = Math.max(0, requeued - held);
       return { requeued, failed, uncertain };
@@ -322,7 +316,6 @@ export class LocalStore {
     return this.schedule(this.rows('SELECT * FROM schedules WHERE id=?', id)[0]!);
   }
   deleteSchedule(id: string): void { this.exec('DELETE FROM schedules WHERE id=?', id); }
-  /** Recording the occurrence and advancing its schedule share one commit. */
   dispatchOccurrence(scheduleId: string, now: number, nextRunAt: number | null): Task | undefined {
     return this.tx(() => {
       const row = this.rows('SELECT * FROM schedules WHERE id=?', scheduleId)[0];
@@ -370,7 +363,6 @@ export class LocalStore {
     this.exec("UPDATE approvals SET status=?,result=?,error=?,updated_at=? WHERE id=? AND status='executing'", outcome.error ? 'failed' : 'completed', outcome.result === undefined ? null : canonicalJson(outcome.result), outcome.error ?? null, Date.now(), id);
     return this.getApproval(id)!;
   }
-  /** Network/process errors after dispatch do not prove the external write failed. */
   markActionUncertain(id: string, error: string): Approval {
     const current = this.getApproval(id);
     if (!current) throw new Error('Approval not found');
@@ -426,7 +418,6 @@ export class LocalStore {
     this.exec("UPDATE usage SET input_tokens=?,output_tokens=?,status='completed',updated_at=? WHERE run_id=? AND status='reserved'", inputTokens, outputTokens, Date.now(), runId);
     return this.usage(this.rows('SELECT * FROM usage WHERE run_id=?', runId)[0]!);
   }
-  /** Unknown usage retains the reservation conservatively; it is not refunded. */
   failUsage(runId: string): void {
     this.exec("UPDATE usage SET input_tokens=reserved_tokens,output_tokens=0,status='failed',updated_at=? WHERE run_id=? AND status='reserved'", Date.now(), runId);
   }

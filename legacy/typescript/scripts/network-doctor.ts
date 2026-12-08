@@ -1,6 +1,5 @@
 import { lookup, Resolver } from 'node:dns/promises';
 
-// Diagnostic only: no alternate DNS server, proxy change or validation bypass.
 const targets = ['example.com', 'api.openai.com', 'registry.npmjs.org'];
 const resolver = new Resolver({ timeout: 1500, tries: 1 });
 type Check = { hostname: string; method: string; ok: boolean; count?: number; code?: string };

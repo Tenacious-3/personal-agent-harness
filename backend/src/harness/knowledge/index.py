@@ -81,7 +81,6 @@ class HistoryIndex:
             _digest=hashlib.sha256(r['content'].encode()).hexdigest()) for r in rows]
 
     def validate_results(self, results):
-        # Re-read current text after a model await: a concurrent forget must win.
         answer = []
         for result in results:
             row = self.store.db.execute('SELECT content FROM messages WHERE id=?', (result['id'],)).fetchone()
@@ -207,7 +206,7 @@ class RepairQueue:
                 if reference.startswith(('https://','http://')):
                     from harness.integrations.browser import validate_browser_url
                     validate_browser_url(reference)
-                    continue  # Owner-attested URL, not automatically fetched or fact-verified.
+                    continue
                 prefix, _, key = reference.partition(':')
                 table = {'message':'messages','memory':'memories','task':'tasks','report':'freshness_reports'}.get(prefix)
                 if not table or not self.store.db.execute(f'SELECT 1 FROM {table} WHERE id=?',(key,)).fetchone():

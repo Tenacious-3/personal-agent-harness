@@ -10,7 +10,6 @@ export interface WorkspaceEntry { path: string; name: string; directory: boolean
 export interface ScriptRequest { path: string; language: 'python' | 'node'; args?: string[] }
 export interface ScriptResult { exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }
 
-/** This is a confined artifact directory, not access to the user's home directory. */
 export class WorkspaceService {
   readonly root: string;
   private options: { dockerEnabled?: boolean; dockerImage?: string };
@@ -86,10 +85,8 @@ export class WorkspaceService {
   }
   async saveSkill(name: string, content: string) {
     if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(name)) throw new Error('Procedure name must use lowercase letters, numbers, and hyphens');
-    // These are user-reviewed assistant procedures, not executable plugins.
     return this.write(`skills/${name}.md`, content);
   }
-  /** Only a single validated regular file, never recursive deletion. */
   async remove(relative: string): Promise<void> {
     const target = await this.checked(relative);
     const stat = await fs.lstat(target);

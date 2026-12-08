@@ -20,7 +20,6 @@ export interface BrowserTab {
   title: string;
 }
 
-/** Conservative public-network policy. This is not a replacement for OS egress isolation. */
 export function isPublicBrowserAddress(address: string): boolean {
   const literal = address.toLowerCase().replace(/^\[|\]$/g, '');
   if (isIP(literal) === 4) {
@@ -33,8 +32,6 @@ export function isPublicBrowserAddress(address: string): boolean {
       (a === 203 && b === 0 && c === 113));
   }
   if (isIP(literal) === 6) {
-    // Only ordinary global-unicast addresses; block mapped IPv4, local, multicast,
-    // transition mechanisms and documentation prefixes rather than guessing.
     const groups = literal.split(':');
     const first = parseInt(groups[0]!, 16);
     const second = parseInt(groups[1] || '0', 16);
@@ -44,7 +41,6 @@ export function isPublicBrowserAddress(address: string): boolean {
   return false;
 }
 
-/** Validates URL syntax and literal destinations without making a network request. */
 export function validateBrowserUrl(input: string): URL {
   if (typeof input !== 'string' || input.length > 4096) throw new Error('Browser URL must be a string up to 4096 characters');
   let url: URL;
@@ -83,12 +79,6 @@ export async function assertPublicBrowserUrl(input: string, addressLookup: Brows
   return url;
 }
 
-/** One browser profile owned by the harness, independent of everyday browser data.
- * The application must authorize click/fill operations before calling them.
- * Page content is untrusted data. This module exposes no page-script or shell tool.
- * HTTP interception reduces exposure; GET requests can still have side effects and
- * DNS checks cannot eliminate rebinding races without an external egress boundary.
- */
 export class BrowserService {
   private context: any;
   private visible = false;
@@ -148,14 +138,11 @@ export class BrowserService {
       await this.context.route('**/*', async (route: any) => {
         try {
           await assertPublicBrowserUrl(route.request().url());
-          // A visible window is an explicit human takeover for login. The application
-          // must refuse all agent browser tools until the operator resumes headless mode.
           if (!['GET', 'HEAD', 'OPTIONS'].includes(route.request().method()) && !this.mutations && !this.visible)
             return await route.abort('blockedbyclient');
           await route.continue();
         } catch { await route.abort('blockedbyclient').catch(() => undefined); }
       });
-      // WebSocket transport can otherwise bypass HTTP route interception.
       if (typeof this.context.routeWebSocket === 'function') {
         await this.context.routeWebSocket('**/*', (socket: any) => socket.close());
       }
@@ -255,7 +242,6 @@ export class BrowserService {
     });
   }
 
-  /** Caller must bind approval to this exact tab, selector and action. */
   click(tabId: string, selector: string) {
     return this.serial(async () => {
       if (this.visible) throw new Error('Browser is under manual control. Resume headless mode before automatic actions.');
@@ -269,7 +255,6 @@ export class BrowserService {
     });
   }
 
-  /** Passwords/tokens should be entered by the user in the visible dedicated browser. */
   fill(tabId: string, selector: string, value: string) {
     return this.serial(async () => {
       if (this.visible) throw new Error('Browser is under manual control. Resume headless mode before automatic actions.');

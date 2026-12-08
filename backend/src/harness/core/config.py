@@ -57,8 +57,6 @@ def container_hosts(value: str) -> tuple[str, ...]:
 
 def _default_root() -> Path:
     source = Path(__file__).resolve()
-    # Locked non-editable installs live in the workspace's .venv in the image.
-    # An editable src-layout install continues to resolve to the checkout root.
     for parent in source.parents:
         if parent.name == '.venv': return parent.parent
     return source.parents[4]

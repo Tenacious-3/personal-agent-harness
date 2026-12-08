@@ -249,7 +249,6 @@ class GoogleConnector:
         if not tokens.get("refresh_token"):
             raise RuntimeError("Google authorization expired; reconnect the account")
         async with self._refresh_lock:
-            # Another caller may have refreshed while this caller waited.
             current = await self._load() or tokens
             if float(current.get("expires_at", 0)) > time.time() * 1000 + 60_000:
                 return current["access_token"]
@@ -366,7 +365,6 @@ class GoogleConnector:
         to, subject, body = input.get("to", ""), input.get("subject", ""), input.get("body", "")
         if not isinstance(to, str) or not _EMAIL_RE.fullmatch(to) or not isinstance(subject, str) or not isinstance(body, str) or "\r" in to + subject or "\n" in to + subject or len(subject) > 500 or len(body) > 50000:
             raise ValueError("Invalid email recipient, subject, or body")
-        # RFC 2047 encodes long/non-ASCII subjects without permitting header injection.
         encoded_subject = Header(subject, "utf-8", maxlinelen=42).encode(linesep="\r\n ")
         body64 = base64.b64encode(body.encode("utf-8")).decode("ascii")
         wrapped = "\r\n".join(body64[i:i+76] for i in range(0, len(body64), 76))
@@ -444,8 +442,6 @@ class GoogleConnector:
             except FileNotFoundError:
                 break
             except OSError as exc:
-                # Windows commonly maps a sharing violation to winerror 32;
-                # on POSIX the matching transient file-busy error is EBUSY.
                 if not isinstance(exc, PermissionError) and getattr(exc, "winerror", None) not in (5, 32) and getattr(exc, "errno", None) not in (13, 16):
                     raise
                 if attempt == 4:

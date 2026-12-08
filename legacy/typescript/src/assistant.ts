@@ -46,8 +46,6 @@ export class Assistant extends DurableObject<Env> {
     if (interval !== null && (!Number.isInteger(interval) || interval < 60)) throw new Error('intervalSeconds must be an integer >= 60');
     const id = crypto.randomUUID();
     await this.ctx.blockConcurrencyWhile(async () => {
-      // Persist the wake-up before the row: a crash before insertion yields a harmless extra alarm,
-      // whereas inserting first could leave a schedule with no alarm at all.
       const existing = this.rows("SELECT MIN(next_run_at) AS next FROM schedules WHERE status='active'")[0]?.next;
       const currentAlarm = await this.ctx.storage.getAlarm();
       await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, Math.min(currentAlarm ?? Infinity, next, typeof existing === 'number' ? existing : next)));
@@ -65,14 +63,12 @@ export class Assistant extends DurableObject<Env> {
   private async startTask(prompt: string, kind: 'task' | 'dream', id: string = crypto.randomUUID()) {
     const userId = String(this.rows("SELECT value FROM meta WHERE key='userId'")[0]?.value || '');
     if (!userId) throw new Error('User identity missing');
-    // An early wake-up protects the insert -> workflow-create crash window.
     const currentAlarm = await this.ctx.storage.getAlarm();
     await this.ctx.storage.setAlarm(Math.min(currentAlarm ?? Infinity, Date.now() + 30000));
     this.ctx.storage.sql.exec('INSERT OR IGNORE INTO tasks VALUES (?,?,?,?,?,?,?,?)', id, kind, prompt, 'queued', null, null, this.revision(), Date.now());
     const params: WorkflowParams = { userId, taskId: id, kind, prompt };
     try { await this.env.ASSISTANT_WORKFLOW.create({ id, params }); }
     catch (error) {
-      // A schedule retry must reuse the same occurrence ID. Only tolerate a confirmed existing instance.
       try { await (await this.env.ASSISTANT_WORKFLOW.get(id)).status(); }
       catch { this.event(id, 'workflow.enqueue-retry', 'Workflow creation will retry on the next alarm'); }
     }

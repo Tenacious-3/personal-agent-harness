@@ -44,8 +44,6 @@ def copy_database(source, target, allow_live=False):
                 if actual!=count: raise ValueError('Source changed during migration; keep the original volume and retry')
         writer.close(); writer=None; reader.close(); reader=None
         os.chmod(temporary,0o600)
-        # Hard-link publication is atomic and refuses an existing destination.
-        # Both paths are in the same destination directory/filesystem.
         os.link(temporary,target)
         temporary.unlink()
         return dict(integrity='ok',tables=counts,sha256=hashlib.sha256(target.read_bytes()).hexdigest(),bytes=target.stat().st_size)
@@ -128,8 +126,6 @@ def main():
     else:
         output_dir=Path(args.output_dir).absolute();output_dir.mkdir(parents=True,exist_ok=True)
         output=output_dir/('assistant-'+time.strftime('%Y%m%d-%H%M%S',time.gmtime())+'-'+uuid4().hex[:8]+'.sqlite')
-        # SQLite backup and private chmod run on native storage. Only the closed,
-        # standalone copy is exported to the desktop filesystem afterwards.
         snapshots=native_directory(database/'snapshots')
         command+=['--mount','type=bind,src='+str(database)+',dst=/source',
                   '--mount','type=bind,src='+str(snapshots)+',dst=/target',

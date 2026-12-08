@@ -23,7 +23,6 @@ const safeError = (error: unknown) => {
 const writes = new Set(['browser.click', 'browser.fill', 'gmail.send', 'calendar.create', 'workspace.execute', 'skill.save']);
 const readOnlyOperations = new Set(['browser_read', 'memory_search', 'skills', 'gmail_read', 'calendar_read']);
 
-/** Local control plane. Models can propose actions; this broker owns authorization. */
 export class LocalRuntime {
   readonly instanceId = randomUUID();
   readonly config: LocalConfig;
@@ -70,7 +69,6 @@ export class LocalRuntime {
     if (this.timer) clearInterval(this.timer);
     for (const controller of this.controllers.values()) controller.abort();
     await this.browser.close();
-    // Do not close SQLite underneath an in-flight run. Interrupted state is recovered next start.
     if (!this.active.size && !this.chatBusy) this.store.close();
   }
   private projectMemory() {
@@ -213,7 +211,6 @@ export class LocalRuntime {
   private async proposeAction(kind: string, payload: Data, summary: string, taskId?: string) {
     if (!writes.has(kind) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Unsupported action payload');
     if (JSON.stringify(payload).length > 16000) throw new Error('Action is too large');
-    // Bind browser approval to the exact current page, not merely a mutable tab ID.
     if (kind.startsWith('browser.')) {
       const tab = (await this.browser.tabs()).find(t => t.id === payload.tabId);
       if (!tab) throw new Error('Browser tab missing');
@@ -324,7 +321,6 @@ export class LocalRuntime {
         this.store.appendEvent('workflow.completed', { outputTaskId: output.id }, root.id);
       }
     }
-    // Idempotent receipt repair if the process stopped after saving completion.
     for (const workflow of this.store.listWorkflows()) {
       const root = this.store.getTask(workflow.id)!;
       if (root.status === 'failed') this.store.addNotification({ title: 'Workflow needs attention', body: 'An agent failed. Review its error and retry the workflow to reuse completed stages.', taskId: root.id, dedupeKey: `workflow-failed:${root.id}:${root.attempts}` });
@@ -348,14 +344,11 @@ export class LocalRuntime {
         const next = schedule.cron ? await nextCronTime(schedule.cron, schedule.timezone, new Date(now)) : schedule.intervalSeconds ? nextIntervalTime(schedule.nextRunAt, schedule.intervalSeconds, now) : null;
         this.store.dispatchOccurrence(schedule.id, now, next);
       }
-      // Two background runs; a shared model usage reservation bounds their aggregate admission.
       this.advanceWorkflows();
       const candidates = new Map(this.store.listTasks(500).reverse().map(task => [task.id, task]));
       for (const workflow of this.store.listWorkflows()) for (const task of this.store.workflowTasks(workflow.id)) candidates.set(task.id, task);
       for (const task of [...candidates.values()].filter(t => t.status === 'queued' && this.workflowReady(t))) {
         if (this.active.size >= 2) break;
-        // Wait for in-flight reservations to settle instead of failing a parallel
-        // sibling merely because the budget currently admits one run at a time.
         if ((this.active.size || this.chatBusy) && !this.store.hasUsageCapacity(this.config.dailyTokenLimit, this.config.runTokenReservation)) break;
         if (!this.active.has(task.id)) {
           this.active.add(task.id);

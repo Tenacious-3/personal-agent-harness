@@ -25,7 +25,6 @@ class ConfigTests(unittest.TestCase):
             with patch('pathlib.Path.cwd', return_value=Path(tempfile.gettempdir())), patch('pathlib.Path.exists', return_value=False):
                 config = load_config()
         self.assertEqual(config.root, checkout)
-        # No alternate cwd-based state directory is silently created.
         self.assertEqual(config.data_dir.parent, checkout)
 
     def test_explicit_root_and_frontend_settings(self):

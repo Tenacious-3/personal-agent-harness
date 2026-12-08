@@ -42,8 +42,10 @@ The local application includes owner-managed MCP connections, explicit per-tool
 grants, encrypted credentials, bounded results and searchable receipts. Docker
 Compose supports persistent state with an optional separate native database bind.
 Conversations are resumable, and owners can inspect context sources and reuse
-saved workflow teams. The November 25 [verification index](VERIFICATION.md)
-records the scope of local checks.
+saved workflow teams. Docker supports authenticated dedicated-browser sign-in,
+and the workspace projects sourced memory documents incrementally. The
+[current verification index](VERIFICATION.md) records the release baseline
+and the scope of each check.
 
 The [prioritized issue tracker](https://github.com/Tenacious-3/personal-agent-harness/issues/30)
 tracks the remaining reliability and product work. Cloudflare durable adapter
@@ -136,13 +138,11 @@ facts about Muse's internal implementation.
 | Rich documents/media | Text/web artifacts exist; PDF/Office generators and media providers remain open |
 | Commerce and phones | Not implemented; provider/payment/device setup and stronger per-action review would be required |
 
-The user has now passed live browser navigation/snapshot/screenshot, GPT-6 Luna
-connectivity, memory-search chat, scheduled execution/inbox delivery, restart
-persistence and browser approval/rejection/digest/replay smoke tests. See
-`docs/VERIFICATION.md` for the evidence and scope. Remaining local gates include
-visible/manual browser control, retained dedicated logins, memory/dream UI
-review, real Google OAuth consent and optional Docker execution. These remain
-open before hosted deployment; no OAuth or account-write success is claimed.
+The historical live checks covered public browser navigation, GPT-6 Luna,
+memory-search chat, scheduled inbox delivery, restart persistence and the
+browser approval flow. The current local gate exercises dedicated sign-in
+and restart with synthetic accounts. Real account consent and destination
+writes need separate verification. See [the verification index](VERIFICATION.md).
 
 ## Knowledge and provider expansion
 
@@ -190,16 +190,15 @@ deployment setup remains deferred.
 - [#9 Daily local-time dreams](https://github.com/Tenacious-3/personal-agent-harness/issues/9): dated dream files at 3 a.m. in the user's location-based timezone, with DST/restart/catch-up behavior.
 - [#10 External assistant context import](https://github.com/Tenacious-3/personal-agent-harness/issues/10): copy a handoff prompt into ChatGPT/Claude/Other, paste the response into this harness, preview and import selected sourced context.
 
-Issues #9 and #10 depend on the tracked memory-document/provenance foundation
-in #8. Each issue records the current gaps, intended flow, implementation
-requirements, acceptance criteria and verification plan. #10 includes the
-initial copyable handoff prompt. Actual Cloudflare setup remains deferred too.
+Issues #9 and #10 build on the shipped memory-document foundation in #8.
+Each issue records its acceptance criteria and verification plan. #10 also
+includes the initial copyable handoff prompt.
 
 
 ## Chat workspace iteration
 
 The owner prioritized the dark conversation workspace and settings dialog from
-provided visual references before backlog issues #8–#10. The current branch adds
+provided visual references before backlog issues #8–#10. The shipped workspace adds
 an icon rail, searchable conversation sidebar, separate chat/activity panes and
 real settings for usage, appearance, connectors, approvals and data navigation.
 It also completes resumable conversations, bounded source/context details,

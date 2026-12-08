@@ -65,7 +65,7 @@ def main():
     container = "harness-container-smoke-" + suffix
     volume = "harness-container-state-" + suffix
     bound_database=tempfile.TemporaryDirectory(prefix='harness-bind-database-') if options.bind_database else None
-    if bound_database: Path(bound_database.name).chmod(0o777)  # Isolated fixture data; app remains UID 10001.
+    if bound_database: Path(bound_database.name).chmod(0o777)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -189,7 +189,6 @@ def main():
         docker("logs", "--tail", "80", container, check=False)
         raise
     finally:
-        # These identifiers were generated in this invocation, never user input.
         if not container.startswith("harness-container-smoke-") or not volume.startswith("harness-container-state-"):
             raise RuntimeError("Refusing to clean an unowned Docker fixture")
         docker("rm", "--force", container, capture=True, check=False)

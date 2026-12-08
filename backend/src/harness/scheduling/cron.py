@@ -45,15 +45,11 @@ def next_cron_time(cron: str, tz: str, now: datetime | int | float | None = None
     fields = [_field_values(item, limits[0], limits[1])
               for item, limits in zip(cron.strip().split(), _LIMITS)]
     raw_fields = cron.strip().split()
-    # Search on the UTC timeline, then match the local wall clock. A spring
-    # missing wall time is naturally skipped; a repeated fall wall time occurs
-    # twice and both instants are eligible, matching cron's local-time rule.
     candidate = current.astimezone(timezone.utc).replace(second=0, microsecond=0) + timedelta(minutes=1)
     deadline = candidate + timedelta(days=366 * 5 + 2)
     while candidate <= deadline:
         local = candidate.astimezone(zone)
         minute, hour, day, month, weekday = fields
-        # JavaScript Intl/cron weekday semantics: Sunday is zero.
         cron_weekday = (local.weekday() + 1) % 7
         day_matches = local.day in day
         weekday_matches = cron_weekday in weekday

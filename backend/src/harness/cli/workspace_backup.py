@@ -110,7 +110,7 @@ def export_workspace(state, database, archive, build):
         with open(temporary, 'r+b') as saved:
             os.fsync(saved.fileno())
         if os.name == 'nt':
-            os.rename(temporary, archive)  # Windows rename fails if the destination exists.
+            os.rename(temporary, archive)
         else:
             os.link(temporary, archive)
         return manifest

@@ -1,4 +1,3 @@
-/** HTTP boundary between the UI and the independently running Python API. */
 export type Item = Record<string, unknown>;
 export type Api = (
   path: string,

@@ -1,4 +1,3 @@
-/* One surface language for every workspace tool, including settings connectors. */
 .workspace-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 36px; max-width: 100%; padding: 8px 15px; border-radius: 22px;

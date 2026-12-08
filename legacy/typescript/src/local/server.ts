@@ -30,7 +30,6 @@ export async function startLocalServer() {
   const staticRoot = resolve(config.root, 'dist');
   const server = createServer(async (incoming, outgoing) => {
     try {
-      // No network-wide binding or arbitrary Host routing: this is a personal local service.
       const host = incoming.headers.host ?? '';
       if (![`127.0.0.1:${config.port}`, `localhost:${config.port}`].includes(host)) {
         outgoing.writeHead(403); outgoing.end('Invalid host'); return;

@@ -47,7 +47,6 @@ class SchedulingTests(unittest.TestCase):
                 validate_cron(invalid)
 
     def test_spring_forward_skips_nonexistent_wall_time(self):
-        # Toronto jumps from 01:59 to 03:00 on 2024-03-10.
         after = datetime(2024, 3, 10, 6, 0, tzinfo=timezone.utc)
         result = datetime.fromtimestamp(next_cron_time("30 2 * * *", "America/Toronto", after) / 1000,
                                         timezone.utc)
@@ -69,8 +68,6 @@ class AgentAdapterTests(unittest.TestCase):
     def test_sdk_usage_details_are_compatible(self):
         from agents.usage import Usage
 
-        # Real SDK construction caught a client schema change that mocked
-        # model responses missed (required cache_write_tokens).
         usage = Usage()
         usage.add(Usage(requests=1, input_tokens=3, output_tokens=2, total_tokens=5))
         self.assertEqual((usage.input_tokens, usage.output_tokens, usage.total_tokens), (3, 2, 5))

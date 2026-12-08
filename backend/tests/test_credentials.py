@@ -31,7 +31,6 @@ class CredentialCipherTests(unittest.TestCase):
         encoded = json.dumps(envelope)
         for secret_part in ("synthetic-access", "PRIVATE KEY", "enc_master_key", "priv_key"):
             self.assertNotIn(secret_part, encoded)
-        # The library default is weaker; verify the actual protected key bundle.
         wrapper = Fernet(base64.urlsafe_b64encode(hashlib.sha256(SECRET.encode()).digest()))
         key_record = json.loads(wrapper.decrypt(envelope["wrappedKey"].encode()))
         from dcrypt import CommonSignature, Signature

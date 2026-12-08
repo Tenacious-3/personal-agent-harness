@@ -126,8 +126,6 @@ class Runtime:
                     try:
                         report = await asyncio.shield(projection)
                     except asyncio.CancelledError:
-                        # A file write can outlive its awaiting caller. Keep the
-                        # lock until it settles so a forget can safely remove it.
                         settled = asyncio.gather(projection, return_exceptions=True)
                         while not settled.done():
                             try:
@@ -468,8 +466,9 @@ class Runtime:
     def task_controls(self, task):
         workflow_id = self.task_workflow_id(task)
         affected = [workflow_id, *(child['id'] for child in self.store.workflow_tasks(workflow_id))] if workflow_id else [task['id']]
-        return {**task, 'requiresReconciliation': any(
-            self.store.has_task_approval(task_id, ('uncertain', 'executing')) for task_id in affected)}
+        return {**task,
+                'requiresApprovalReview': any(self.store.has_task_approval(task_id, ('pending', 'approved')) for task_id in affected),
+                'requiresReconciliation': any(self.store.has_task_approval(task_id, ('uncertain', 'executing')) for task_id in affected)}
 
     def task_workflow_id(self, task):
         if self.store.get_workflow(task['id']):
@@ -498,9 +497,11 @@ class Runtime:
         tasks = self.store.workflow_tasks(id_)
         if any(t['id'] in self.active for t in tasks): raise ValueError('Workflow agents are still finishing')
         if any(t['status'] == 'cancelled' for t in tasks): raise ValueError('Cancelled workflow agents cannot retry')
-        if any(self.store.has_task_approval(task_id, ('uncertain', 'executing'))
-               for task_id in [id_, *(t['id'] for t in tasks)]):
+        controls = self.task_controls(self.store.get_task(id_))
+        if controls['requiresReconciliation']:
             raise ValueError('Reconcile uncertain actions before retrying')
+        if controls['requiresApprovalReview']:
+            raise ValueError('Resolve pending approvals before retrying')
         if any(t['status'] == 'failed' and t['attempts'] >= 3 for t in tasks): raise ValueError('Workflow retry limit reached')
         for task in tasks:
             if task['status'] == 'failed': self.store.update_task(task['id'], {'status': 'queued', 'error': None})
@@ -552,7 +553,6 @@ class Runtime:
                 running = asyncio.create_task(self.run_task(task))
                 self.active[id_] = running
                 running.add_done_callback(lambda _, id_=id_: self.active.pop(id_, None))
-                # Give each newly admitted model a chance to reserve its budget.
                 await asyncio.sleep(0)
         finally: self.ticking = False
 
@@ -641,7 +641,6 @@ class Runtime:
             'index':self.history_index.status(), 'candidateLimit':20, 'limitation':'Every retained message is indexed; semantic recall depends on query expansion and bounded candidates, not a vector embedding model.'}
 
     async def dispatch(self, method, path, body=None, query=None):
-        # Kept as a thin facade for non-HTTP acceptance clients and injected tests.
         from harness.api.routes import dispatch
         return await dispatch(self, method, path, body, query)
 

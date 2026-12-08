@@ -117,11 +117,12 @@ class UIAcceptance(unittest.TestCase):
                 store.update_task(task["id"], {"status": "running"})
                 def seed_approvals():
                     for index in range(1006):
-                        store.create_approval({
-                            "taskId": task["id"] if index == 0 else None,
+                        approval = store.create_approval({
+                            "taskId": task["id"] if index <= 101 else None,
                             "kind": "skill.save", "payload": {}, "summary": f"Fixture approval {index}",
                         })
                         if index:
+                            store.decide_approval(approval['id'], 'rejected', approval['digest'])
                             other = store.create_task({"prompt": f"Completed history fixture {index}"})
                             store.update_task(other['id'], {'status': 'running'})
                             store.update_task(other['id'], {'status': 'completed'})
@@ -169,6 +170,16 @@ class UIAcceptance(unittest.TestCase):
                             record.get_by_role("button", name="Review pending actions").click()
                             expect(page.get_by_text("Fixture approval 0", exact=True)).to_be_visible()
                             expect(page.get_by_text("Fixture approval 1005", exact=True)).to_have_count(0)
+                            page.get_by_label("Approval history").select_option("all")
+                            expect(page.get_by_text("Fixture approval 101", exact=True)).to_be_visible()
+                            expect(page.get_by_text("Fixture approval 0", exact=True)).to_have_count(0)
+                            page.get_by_role("button", name="Older approvals", exact=True).click()
+                            expect(page.get_by_text("Fixture approval 76", exact=True)).to_be_visible()
+                            expect(page.get_by_text("Fixture approval 77", exact=True)).to_have_count(0)
+                            page.get_by_role("button", name="Newer approvals", exact=True).click()
+                            expect(page.get_by_text("Fixture approval 101", exact=True)).to_be_visible()
+                            page.get_by_label("Approval history").select_option("blocking")
+                            expect(page.get_by_text("Fixture approval 0", exact=True)).to_be_visible()
                             page.go_back()
                             expect(record).to_contain_text('Task ID')
                             page.go_forward()
@@ -211,7 +222,6 @@ class UIAcceptance(unittest.TestCase):
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.on("response", lambda response: failures.append(
                         (response.status, response.url)) if response.status >= 400 else None)
-                    # A UI regression must never contact external accounts or services.
                     def local_only(route):
                         if route.request.url.startswith("http://127.0.0.1:"):
                             route.continue_()
@@ -299,7 +309,6 @@ class UIAcceptance(unittest.TestCase):
                             self.assertEqual(workflows[0]["status"], "completed")
                             self.assertTrue(all(node["task"]["attempts"] == 1 for node in workflows[0]["nodes"]))
 
-                            # Recall is usable across task history, including completed specialist runs.
                             navigate("History")
                             page.get_by_label("What are you looking for?").fill("Acceptance workflow")
                             page.get_by_role("button", name="Keyword search", exact=True).click()
@@ -332,7 +341,6 @@ class UIAcceptance(unittest.TestCase):
 
                             navigate("Schedules")
                             page.get_by_label("What should your assistant do?").fill("Acceptance scheduled task")
-                            # A due local fixture exercises the actual scheduler without a long timer.
                             page.get_by_label("First run in your local time").fill("2025-01-01T12:00")
                             page.get_by_role("button", name="Create schedule", exact=True).click()
                             expect(page.get_by_text("Acceptance scheduled task", exact=True)).to_be_visible()
@@ -361,7 +369,6 @@ class UIAcceptance(unittest.TestCase):
                             print("Chat, memory correction/lineage, file read/write/list, goals, history, people,")
                             print("workflow completion, approval/replay, schedule/inbox and theme persistence passed")
 
-                    # Restart the real HTTP server over the same SQLite/workspace files.
                     config.port = 0
                     with serve(config) as origin:
                         with httpx.Client(base_url=origin, trust_env=False,

@@ -65,7 +65,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route == '/approvals':
                 task_id = query.get('taskId')
                 if task_id and not runtime.store.get_task(task_id): raise ValueError('Task not found')
-                return JSONResponse({'approvals': runtime.store.task_approvals(task_id)[:100] if task_id else runtime.store.list_approvals()})
+                return JSONResponse(runtime.store.approval_page(task_id=task_id, blocking=query.get('blocking') == 'true',
+                                                                before=query.get('before'), limit=query.get('limit', 100)))
             if re.fullmatch(r'/approvals/[^/]+', route):
                 approval = runtime.store.get_approval(id_)
                 if not approval: raise ValueError('Approval not found')
@@ -167,6 +168,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 if workflow_id: return JSONResponse(runtime.retry_workflow(workflow_id), 202)
                 if not task or task['status'] != 'failed': raise ValueError('Only a failed task can retry')
                 if runtime.store.has_task_approval(id_, ('uncertain', 'executing')): raise ValueError('Reconcile uncertain actions before retrying')
+                if runtime.store.has_task_approval(id_, ('pending', 'approved')): raise ValueError('Resolve pending approvals before retrying')
                 return JSONResponse(runtime.store.update_task(id_, {'status': 'queued', 'error': None}), 202)
             if route == '/actions': return JSONResponse(await runtime.propose_action(text(body.get('kind')), body.get('payload'), text(body.get('summary'))), 201)
             if re.fullmatch(r'/approvals/[^/]+/decision', route):

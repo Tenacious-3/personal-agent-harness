@@ -210,7 +210,6 @@ try {
   console.error("Browser approval smoke test failed:", message.slice(0, 800));
   process.exitCode = 1;
 } finally {
-  // Reject only this invocation's still-pending proposals; never retry an action.
   for (const [id, digest] of pending) {
     try {
       const approval = ((await api("/approvals")).approvals as Data[]).find(

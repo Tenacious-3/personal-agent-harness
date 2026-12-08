@@ -1,4 +1,3 @@
-# Allow only the files needed by the declared build stages.
 **
 !Dockerfile
 !pyproject.toml

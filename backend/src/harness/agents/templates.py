@@ -21,8 +21,6 @@ def validate_template(value: Any) -> dict[str, Any]:
     if any(not isinstance(agent, dict) or set(agent) != {"role", "prompt"}
            for agent in specialists):
         raise ValueError("Each specialist must contain only role and prompt")
-    # Reuse the execution validator, including role and assignment bounds. The
-    # verifier/synthesizer dependency graph remains fixed and cannot be saved.
     graph = research_workflow("Validate research template", specialists)
     return {"name": name.strip(), "specialists": [
         {"role": node["role"], "prompt": node["prompt"]}

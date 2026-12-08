@@ -4,7 +4,6 @@ export function resultFingerprint(text: string) {
   return createHash('sha256').update(text.trim().replace(/\s+/g, ' ')).digest('hex');
 }
 
-/** Deterministic delivery gate. This verifies source observation, not truth of every claim. */
 export function selectProactiveUpdate(input: { text: string; previousFingerprint?: string; observedUrls: string[]; observedAt?: number; now?: number; requireSources?: boolean }) {
   const now = input.now ?? Date.now();
   const fingerprint = resultFingerprint(input.text);

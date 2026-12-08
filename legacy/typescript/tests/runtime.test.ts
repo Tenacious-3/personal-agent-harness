@@ -1,7 +1,3 @@
-/** Runs real Assistant handlers and SQL with platform/model adapters substituted.
- * This verifies application behavior, not workerd or OpenAI SDK compatibility.
- * Requires Node 22.18+ (node:sqlite and native TypeScript stripping).
- */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -92,7 +88,6 @@ test("replayed scheduled occurrence reuses its task and workflow IDs", async (t)
   const occurrenceAt = Date.now() - 1000;
   f.db.prepare("UPDATE schedules SET next_run_at=? WHERE id=?").run(occurrenceAt, id);
   await f.assistant.alarm();
-  // Simulate an alarm replay after workflow creation but before schedule advancement.
   f.db.prepare("UPDATE schedules SET status='active',next_run_at=? WHERE id=?").run(occurrenceAt, id);
   await f.assistant.alarm();
   assert.equal(f.instances.size, 1);

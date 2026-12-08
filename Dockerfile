@@ -1,5 +1,4 @@
 # syntax=docker/dockerfile:1
-# Digests pin the complete image indexes; refresh deliberately with CI validation.
 FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS frontend-build
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
@@ -18,7 +17,6 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/data/.assistant/home \
     FRONTEND_DIST_DIR=/app/frontend/dist BROWSER_CHANNEL=chromium \
     CONTAINER_MODE=true LOCAL_PORT=8787 ENABLE_DOCKER_EXECUTION=false
 WORKDIR /app
-# Playwright's bundled Node must start before --with-deps can install browsers.
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 libstdc++6 \
     && python -m pip install --no-cache-dir uv==0.10.7
 COPY pyproject.toml uv.lock ./
@@ -39,7 +37,6 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8787/health', timeout=3).read()"]
 CMD ["harness-server"]
 
-# Test entrypoints and Node's historical SQLite fixture are absent from runtime.
 FROM runtime AS acceptance
 USER root
 COPY --from=frontend-build /usr/local/bin/node /usr/local/bin/node

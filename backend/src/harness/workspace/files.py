@@ -123,7 +123,6 @@ class WorkspaceService:
     async def write(self, path: str, content: str) -> dict[str, Any]:
         if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_BYTES:
             raise ValueError("Artifact exceeds the 1 MiB limit")
-        # Validate before deriving the extension; also excludes path injection.
         self._relative(path)
         if Path(path).suffix.lower() not in EXTENSIONS:
             raise ValueError("Unsupported artifact type")
