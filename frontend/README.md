@@ -17,6 +17,17 @@ from the repository root. Vite proxies `/api`, `/oauth` and `/health` to
 that address. The static build uses same-origin API requests and is served by
 the backend's optional static adapter. Enter the access token in the UI.
 
+Chat, file, memory document, and goal drafts stay in the connected browser tab.
+They survive navigation and reload when session storage is available. Logging
+out or rejection of the workspace token clears the draft store. If storage
+fills up or is blocked, the app keeps drafts in memory and warns that a reload
+can lose them.
+
+Chat checks the original request ID after an ambiguous send. If the server
+already accepted it, the conversation resumes tracking its reply. If delivery
+cannot be confirmed, sending the unchanged draft again reuses that request ID.
+A cancelled or interrupted turn does not restart automatically.
+
 ```text
 src/
   app/          App shell, navigation and session wiring

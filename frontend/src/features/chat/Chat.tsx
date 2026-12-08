@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/controls";
-import { type Api, type Item } from "../../api/client";
+import { ApiError, type Api, type Item } from "../../api/client";
 import { txt, list, obj } from "../../lib/format";
 import { Feedback } from "../../components/ui";
 import { useDraft } from "../../lib/drafts";
@@ -150,7 +150,20 @@ export function Chat({ api, model }: { api: Api; model: string }) {
     void run(async (valid) => {
       const requestId = requestDraft.value ?? crypto.randomUUID();
       requestDraft.write(requestId);
-      const accepted = await api("/chat-turns", { message, sessionId: selected, requestId });
+      let accepted: Item;
+      try {
+        accepted = await api("/chat-turns", { message, sessionId: selected, requestId });
+        if (accepted.id !== requestId || accepted.sessionId !== selected) throw new Error("Unexpected reply from the workspace.");
+      } catch (error) {
+        if (!valid()) return;
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) throw error;
+        const recovered = await api(`/chat-turns/${encodeURIComponent(requestId)}`).catch(() => null);
+        if (!valid()) return;
+        if (recovered?.id !== requestId || recovered.sessionId !== selected) {
+          throw new Error("Could not confirm whether your message was sent. Send again to check the same request.");
+        }
+        accepted = recovered;
+      }
       if (!valid()) return;
       editDraft();
       scrollToEnd.current = true;
