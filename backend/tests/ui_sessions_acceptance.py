@@ -94,13 +94,25 @@ class SessionUIAcceptance(unittest.TestCase):
                     path.fill('notes/first.md')
                     expect(contents).to_have_value('First file draft')
                     self.assertEqual([url for url in writes if url.endswith(('/chat-turns', '/files', '/goals'))], [])
-                    page.evaluate("() => { Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); }; }")
+                    page.evaluate("""() => {
+                        window.fixtureStorageSetter = Storage.prototype.setItem;
+                        Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+                    }""")
                     contents.fill('Draft with full storage')
                     expect(page.get_by_text('Browser storage is unavailable', exact=False)).to_be_visible()
                     navigate('Chat')
                     navigate('Files')
                     expect(contents).to_have_value('Draft with full storage')
-                    print('Per-chat, per-file and goal drafts, refresh, discard, and full browser storage passed')
+                    page.evaluate('() => { Storage.prototype.setItem = window.fixtureStorageSetter; }')
+                    page.get_by_role('button', name='Disconnect workspace', exact=True).click()
+                    expect(page.get_by_label('Workspace access token')).to_be_visible()
+                    self.assertIsNone(page.evaluate("() => sessionStorage.getItem('assistant.workspaceDrafts')"))
+                    page.get_by_label('Workspace access token').fill(TOKEN)
+                    page.get_by_role('button', name='Connect workspace', exact=True).click()
+                    expect(path).to_have_value('')
+                    navigate('Chat')
+                    expect(composer).to_have_value('')
+                    print('Per-chat, per-file and goal drafts, refresh, discard, full storage, and disconnect passed')
                 finally:
                     browser.close()
 
@@ -146,10 +158,9 @@ class SessionUIAcceptance(unittest.TestCase):
                     expect(composer).to_be_enabled()
                     composer.fill('Reconnect browser reply')
                     page.get_by_role('button', name='Send message', exact=True).click()
-                    expect(page.get_by_role('button', name='Send message', exact=True)).to_be_enabled()
-                    page.get_by_role('button', name='Send message', exact=True).click()
                     expect(log.get_by_text('Reconnect browser reply', exact=True)).to_have_count(1)
                     expect(log).to_contain_text('Working on it.')
+                    expect(composer).to_have_value('')
                     navigation = page.get_by_role('navigation', name='Main navigation')
                     navigation.get_by_role('button', name='Memory', exact=True).click()
                     navigation.get_by_role('button', name='Chat', exact=True).click()
@@ -166,7 +177,28 @@ class SessionUIAcceptance(unittest.TestCase):
                     expect(log).to_contain_text('Reply cancelled')
                     expect(log.get_by_text('Durable browser reply', exact=True)).to_have_count(1)
                     self.assertEqual(calls.count('Reconnect browser reply'), 1)
-                    print('Chat response loss, duplicate send, navigation, reload, and cancellation passed in Chromium')
+
+                    attempted_ids = []
+
+                    def miss_server(route):
+                        attempted_ids.append(route.request.post_data_json['requestId'])
+                        route.abort()
+
+                    def record_retry(route):
+                        attempted_ids.append(route.request.post_data_json['requestId'])
+                        route.continue_()
+
+                    page.route('**/api/chat-turns', miss_server, times=1)
+                    composer.fill('Retry an undelivered message')
+                    page.get_by_role('button', name='Send message', exact=True).click()
+                    expect(page.get_by_text('Could not confirm whether your message was sent.', exact=False)).to_be_visible()
+                    expect(composer).to_have_value('Retry an undelivered message')
+                    page.route('**/api/chat-turns', record_retry, times=1)
+                    page.get_by_role('button', name='Send message', exact=True).click()
+                    expect(log.get_by_text('Retry an undelivered message', exact=True)).to_have_count(1)
+                    self.assertEqual(len(attempted_ids), 2)
+                    self.assertEqual(attempted_ids[0], attempted_ids[1])
+                    print('Automatic chat recovery, retry after failed delivery, navigation, reload, and cancellation passed in Chromium')
                 finally:
                     browser.close()
 

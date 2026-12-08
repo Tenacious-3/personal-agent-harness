@@ -193,8 +193,10 @@ class Runtime:
     async def model(self, prompt, context, task=None, read_only=False, no_tools=False, chat_turn_id=None):
         if not self.config.api_key: raise ValueError('Configure OPENAI_API_KEY in .dev.vars')
         run_id = str(uuid4()); key = task['id'] if task else run_id
+        receipt = {'runId': run_id}
         self.store.reserve_usage(run_id, self.config.daily_token_limit, self.config.run_token_reservation)
         if chat_turn_id:
+            receipt['chatTurnId'] = chat_turn_id
             self.chat_turns.link_run(chat_turn_id, run_id)
         recorded = False; epoch = self.privacy_epoch; memory_revision=self.store.revision()
         if task: context=(f"CURRENT TASK REFERENCE task:{task['id']}\n"+context)[:12000]
@@ -223,24 +225,26 @@ class Runtime:
             if operation=='memory_documents' and args.get('action')=='save':
                 if memory_revision!=self.store.revision(): raise ValueError('Memory privacy revision changed during this run')
                 args={**args,'privacyRevision':memory_revision}
-            return await self.operate(operation, args, task, read_only)
+            return await self.operate(operation, args, task, read_only, run_receipt=receipt)
         def on_usage(input_tokens, output_tokens):
             nonlocal recorded
             self.store.finish_usage(run_id, input_tokens, output_tokens); recorded = True
         def on_usage_details(details):
             ensure_active()
-            self.store.append_event('run.usage', {'runId': run_id, **details}, task['id'] if task else None)
-        def on_evidence(urls): self.store.append_event('source.observed', {'urls': urls, 'observedAt': now_ms()}, task['id'] if task else None)
+            self.store.append_event('run.usage', {**details, **receipt}, task['id'] if task else None)
+        def on_evidence(urls):
+            ensure_active()
+            self.store.append_event('source.observed', {'urls': urls, 'observedAt': now_ms(), **receipt}, task['id'] if task else None)
         capabilities = AgentCapabilities(remember=remember, schedule=schedule, operate=None if no_tools else operate,
             read_only=read_only, web_search=not no_tools, on_usage=on_usage, on_usage_details=on_usage_details, on_evidence=on_evidence)
         try:
-            self.store.append_event('run.started', {'runId': run_id, 'model': self.config.model, 'readOnly': read_only}, task['id'] if task else None)
+            self.store.append_event('run.started', {**receipt, 'model': self.config.model, 'readOnly': read_only}, task['id'] if task else None)
             async with asyncio.timeout(180): result = await self.runner(self.config, prompt, context, capabilities)
             ensure_active()
-            self.store.append_event('run.completed', {'runId': run_id}, task['id'] if task else None)
+            self.store.append_event('run.completed', receipt, task['id'] if task else None)
             return result
         except BaseException as error:
-            self.store.append_event('run.failed', {'runId': run_id, 'message': safe_error(error)}, task['id'] if task else None)
+            self.store.append_event('run.failed', {**receipt, 'message': safe_error(error)}, task['id'] if task else None)
             raise
         finally:
             if not recorded: self.store.fail_usage(run_id)
@@ -266,7 +270,7 @@ class Runtime:
         self.store.set_setting(f"deliveryPolicy:{schedule['id']}", 'changes' if body.get('deliveryPolicy') == 'changes' else 'every')
         return schedule
 
-    async def operate(self, operation, args, task=None, read_only=False):
+    async def operate(self, operation, args, task=None, read_only=False, *, run_receipt=None):
         if operation=='memory_documents' and args.get('action') not in ('list','read') and read_only:
             raise ValueError('This reflection/subtask is read-only')
         if operation=='memory_documents' and args.get('action')=='save' and task and task.get('parentId'):
@@ -274,6 +278,7 @@ class Runtime:
         if read_only and operation not in READ_ONLY and not (operation in ('files','memory_documents') and args.get('action') in ('list', 'read')):
             raise ValueError('This reflection/subtask is read-only')
         task_id = task['id'] if task else None
+        run_receipt = run_receipt or {}
         self.store.append_event('tool.requested', {'operation': operation, 'action': args.get('action')}, task_id)
         action = args.get('action')
         if operation=='memory_documents':
@@ -303,7 +308,7 @@ class Runtime:
             if (await self.browser.status())['manualControl']: raise ValueError('Browser is under manual user control')
             if action == 'tabs': return {'tabs': await self.browser.tabs()}
             result = await self.browser.navigate(text(args.get('url'))) if action == 'navigate' else await self.browser.snapshot(text(args.get('tabId')))
-            self.store.append_event('source.observed', {'urls': [result['url']], 'observedAt': now_ms()}, task_id)
+            self.store.append_event('source.observed', {'urls': [result['url']], 'observedAt': now_ms(), **run_receipt}, task_id)
             return result
         if operation == 'mcp_list':
             connections = [c for c in await self.mcp.status() if c.get('connected')]
@@ -325,7 +330,7 @@ class Runtime:
                 'nextOffset': offset+1 if offset+1 < len(connections) else None}
         if operation == 'mcp_read':
             result = await self.mcp.call_read(text(args.get('id')), text(args.get('tool')), args.get('arguments', {}))
-            self.store.append_event('mcp.result', {'connectionId': text(args.get('id')), 'tool': text(args.get('tool')), 'result': result}, task_id)
+            self.store.append_event('mcp.result', {'connectionId': text(args.get('id')), 'tool': text(args.get('tool')), 'result': result, **run_receipt}, task_id)
             return result
         if operation == 'memory_search': return {'memories': self.store.list_memories(text(args.get('query'))), 'revision': self.store.revision()}
         if operation == 'tasks_read':

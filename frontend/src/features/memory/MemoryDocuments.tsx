@@ -14,9 +14,17 @@ export function MemoryDocuments({api}:{api:Api}) {
   const [selected,setSelected]=useState<Item|null>(null);
   const pathDraft=useDraft(`document:path:${txt(selected?.id)}`);
   const contentDraft=useDraft(`document:content:${txt(selected?.id)}`);
+  const versionDraft=useDraft(`document:version:${txt(selected?.id)}`);
   const path=pathDraft.value??txt(selected?.path);
   const content=contentDraft.value??txt(selected?.content);
-  const discardDraft=()=>{pathDraft.write();contentDraft.write();};
+  const hasDraft=pathDraft.value!==undefined||contentDraft.value!==undefined;
+  const version=JSON.stringify([selected?.revision,selected?.privacyRevision]);
+  const needsComparison=hasDraft&&versionDraft.value!==version;
+  const edit=(field:typeof pathDraft,value:string)=>{
+    if(!hasDraft)versionDraft.write(version);
+    field.write(value);
+  };
+  const discardDraft=()=>{pathDraft.write();contentDraft.write();versionDraft.write();};
   const open=(id:string)=>void action.run(async()=>{
     const doc=await api(`/memory-documents/${encodeURIComponent(id)}`);
     setSelected(doc);
@@ -41,12 +49,17 @@ export function MemoryDocuments({api}:{api:Api}) {
       <p className="section-description">Your saved correction becomes owner reviewed and protected from agent overwrites. Superseded document versions are removed when you correct it.</p>
       {selected.needsReview===true&&<Feedback notice={`A related correction at revision ${txt((selected.correction as Item)?.revision)} put this document on hold. Review the text before saving or removing it.`}/>}
       <div className="stack-form">
-        <TextInput label="Memory document path" value={path} onChange={pathDraft.write} isDisabled={action.busy}/>
-        <Area label="Memory document content" value={content} onChange={contentDraft.write} rows={10} disabled={action.busy}/>
+        {needsComparison&&<div className="review-form">
+          <Feedback notice="This draft needs review against the current saved revision before it can be saved."/>
+          <details><summary>View current saved document</summary><p>{txt(selected.path)}</p><pre>{txt(selected.content)}</pre></details>
+          <Button label="Keep draft against current revision" isDisabled={action.busy} onClick={()=>versionDraft.write(version)}/>
+        </div>}
+        <TextInput label="Memory document path" value={path} onChange={value=>edit(pathDraft,value)} isDisabled={action.busy}/>
+        <Area label="Memory document content" value={content} onChange={value=>edit(contentDraft,value)} rows={10} disabled={action.busy}/>
         <div className="record-meta"><Status value={selected.provenance}/><span>Revision {txt(selected.revision)}</span></div>
         <details><summary>Retained source references</summary><ul>{(selected.sourceIds as string[]||[]).map(ref=><li key={ref}><code>{ref}</code></li>)}</ul></details>
         <div className="button-row">
-          <Button label="Save reviewed document" variant="primary" isDisabled={action.busy||!path.trim()||!content.trim()} onClick={()=>void action.run(async()=>{
+          <Button label="Save reviewed document" variant="primary" isDisabled={action.busy||needsComparison||!path.trim()||!content.trim()} onClick={()=>void action.run(async()=>{
             const doc=await api("/memory-documents",{id:selected.id,path:path.trim(),content,sourceIds:selected.sourceIds,expectedRevision:selected.revision,privacyRevision:selected.privacyRevision});
             discardDraft();
             setSelected(doc);
@@ -59,7 +72,7 @@ export function MemoryDocuments({api}:{api:Api}) {
             if(result.projectionPending)throw new Error("Document removed from the database. Readable copies need a refresh and are blocked until synchronized.");
           },"Document and its versions removed. Source conversations are retained.")}/>
           <Button label="Reload document" isDisabled={action.busy} onClick={()=>open(txt(selected.id))}/>
-          {(pathDraft.value!==undefined||contentDraft.value!==undefined)&&<Button label="Discard document draft" isDisabled={action.busy} onClick={discardDraft}/>}
+          {hasDraft&&<Button label="Discard document draft" isDisabled={action.busy} onClick={discardDraft}/>}
         </div>
       </div>
     </Card>}

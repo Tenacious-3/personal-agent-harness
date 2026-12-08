@@ -111,6 +111,8 @@ class SessionRuntimeTests(OfflineAsyncCase):
 
         async def runner(config, prompt, context, caps):
             calls.append(prompt)
+            caps.on_evidence(['https://example.com/reviewed-source'])
+            caps.on_usage_details({'modelRequests': 1})
             await caps.operate('propose_action', '{"kind":"skill.save","payload":{"name":"turn-test","content":"# Fixture"}}')
             raise ValueError('Synthetic provider failure')
 
@@ -129,6 +131,11 @@ class SessionRuntimeTests(OfflineAsyncCase):
         self.assertEqual(len(self.runtime.store.list_approvals()), 1)
         self.assertEqual(len(self.runtime.store.list_messages()), 1)
         self.assertEqual(self.runtime.store.list_usage()[0]['runId'], turn['runId'])
+        receipts = {event['type']: event['detail'] for event in self.runtime.store.list_events()
+                    if event['detail'].get('chatTurnId') == turn['id']}
+        self.assertEqual(set(receipts), {'source.observed', 'run.started', 'run.usage', 'run.failed'})
+        self.assertTrue(all(detail['runId'] == turn['runId'] for detail in receipts.values()))
+        self.assertEqual(receipts['source.observed']['urls'], ['https://example.com/reviewed-source'])
 
     async def test_cancel_and_recover_interruption_without_replaying(self):
         started = asyncio.Event()

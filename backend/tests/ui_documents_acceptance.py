@@ -47,6 +47,30 @@ class DocumentUIAcceptance(unittest.TestCase):
                         page.get_by_role('button',name='Send message',exact=True).click()
                         expect(page.get_by_text('Created two sourced documents and updated the architecture document.',exact=True)).to_be_visible()
                         page.get_by_role('button',name='Memory',exact=True).click()
+                        procedure_button=page.get_by_role('button',name='Open document memory/agent/procedures/review.md',exact=True)
+                        procedure_button.click()
+                        editor=page.get_by_label('Memory document content',exact=True)
+                        editor.fill('Unsaved procedure edits.')
+                        page.reload()
+                        procedure_button.click()
+                        expect(editor).to_have_value('Unsaved procedure edits.')
+                        with httpx.Client(base_url=origin,trust_env=False,headers={'Authorization':'Bearer '+TOKEN}) as api:
+                            procedure=next(doc for doc in api.get('/api/memory-documents').json()['documents']
+                                           if doc['path'].endswith('/review.md'))
+                            current=api.get('/api/memory-documents/'+procedure['id']).json()
+                            new_content='Review actual execution receipts. Record the latest saved decision.'
+                            saved=api.post('/api/memory-documents',json=dict(id=current['id'],path=current['path'],
+                                content=new_content,sourceIds=current['sourceIds'],expectedRevision=current['revision'],
+                                privacyRevision=current['privacyRevision']))
+                            saved.raise_for_status()
+                        page.get_by_role('button',name='Close document',exact=True).click()
+                        procedure_button.click()
+                        expect(editor).to_have_value('Unsaved procedure edits.')
+                        expect(page.get_by_role('button',name='Save reviewed document',exact=True)).to_be_disabled()
+                        page.get_by_text('View current saved document',exact=True).click()
+                        expect(page.get_by_text(new_content,exact=True)).to_be_visible()
+                        page.get_by_role('button',name='Discard document draft',exact=True).click()
+                        expect(editor).to_have_value(new_content)
                         page.get_by_role('button',name='Open document memory/agent/project/architecture.md',exact=True).click()
                         expect(page.get_by_label('Memory document content',exact=True)).to_have_value('SQLite stores authoritative state; readable files are projections.')
                         page.get_by_label('Memory document path',exact=True).fill('memory/agent/project/decisions.md')
@@ -62,7 +86,8 @@ class DocumentUIAcceptance(unittest.TestCase):
                         self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
                         with httpx.Client(base_url=origin,trust_env=False,headers={'Authorization':'Bearer '+TOKEN}) as api:
                             docs=api.get('/api/memory-documents').json()['documents']
-                            reviewed=next(doc for doc in docs if doc['provenance']=='user_reviewed')
+                            reviewed=next(doc for doc in docs if doc['path'].endswith('/decisions.md'))
+                            self.assertEqual(reviewed['provenance'],'user_reviewed')
                             self.assertEqual(reviewed['revision'],3)
                             found=api.post('/api/recall/search',json={'query':'Owner correction'}).json()['results']
                             self.assertIn(reviewed['id'],[item['id'] for item in found])
