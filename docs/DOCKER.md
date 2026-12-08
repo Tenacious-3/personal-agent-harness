@@ -223,23 +223,27 @@ python -m harness.cli.workspace_backup restore \
 Set `source_build` to the original Git commit or immutable image identifier.
 Keep the archive and the original `CREDENTIAL_KEY` separately. Restore obtains
 the key from the environment. Use the original `HARNESS_TOKEN` if the workspace
-used it as the credential key. A successful restore reports SQLite integrity and
-the number of credentials it could unlock offline.
+used it as the credential key. Compare the record counts in the backup and
+restore reports. They include conversation messages, memory documents, tasks,
+and status counts for approvals and schedules. The restore also reports SQLite
+integrity and the number of credentials it could unlock offline.
 
 Restore creates `.assistant/` and `database/` under a new directory. To test the
 restored copy, start the original image in a separate Compose project on an
 unused loopback port. Bind those directories to `/data/.assistant` and
 `/database`, set `ASSISTANT_DATABASE_DIR=/database`, and make both writable by
 UID 10001. Use an isolated test configuration with connector access disabled.
-Review conversations, documents, schedules, and approval states before making
-the restored copy active.
+Review the offline report before starting the restored copy. Keep this test
+instance isolated from real connector and model endpoints. Inspect the
+conversations, documents, schedules, and approval states before cutover.
 
 Before upgrading, retain a verified archive and its original image. Keep at
 least the latest verified archive and the last pre-upgrade archive until the
 new version passes a restore drill. To roll back, stop the upgraded app and use
 the old image with a new restore of its matching archive. Keep the upgraded
-data directory available until you have verified the rollback. Reconcile any
-external actions that happened after the snapshot before resuming work.
+data directory available until you have verified the rollback. Compare its
+action receipts with the rollback snapshot. Reject stale pending actions and
+resolve uncertain outcomes against their destinations before resuming work.
 
 ## Cloudflare boundary
 

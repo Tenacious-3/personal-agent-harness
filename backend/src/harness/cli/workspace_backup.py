@@ -16,6 +16,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 from harness.integrations.credentials import CredentialCipher
 from harness.integrations.google import GoogleConnector
 from harness.integrations.providers import CredentialVault
+from harness.workspace.files import _retry_sharing_violation
 
 
 FORMAT = 1
@@ -42,6 +43,17 @@ def _schema(connection):
         raise ValueError('Stop the source workspace cleanly before backing it up')
     return dict(userVersion=connection.execute('PRAGMA user_version').fetchone()[0],
                 schemaSha256=hashlib.sha256(json.dumps(definition).encode()).hexdigest())
+
+
+def _inventory(connection):
+    documents_exist = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_documents'").fetchone()
+    return dict(
+        messages=connection.execute('SELECT count(*) FROM messages').fetchone()[0],
+        documents=connection.execute('SELECT count(*) FROM memory_documents').fetchone()[0] if documents_exist else 0,
+        tasks=connection.execute('SELECT count(*) FROM tasks').fetchone()[0],
+        approvals=dict(connection.execute('SELECT status,count(*) FROM approvals GROUP BY status')),
+        schedules=dict(connection.execute('SELECT status,count(*) FROM schedules GROUP BY status')),
+    )
 
 
 def _archive_path(name):
@@ -98,6 +110,7 @@ def export_workspace(state, database, archive, build):
                     target.execute('PRAGMA journal_mode=DELETE')
                     if _schema(target) != metadata:
                         raise ValueError('Workspace database schema changed during backup')
+                    inventory = _inventory(target)
                 with ZipFile(temporary, 'w', compression=ZIP_DEFLATED) as bundle:
                     files = {}
                     for name, path in [(DATABASE, snapshot), *_state_files(state)]:
@@ -105,7 +118,7 @@ def export_workspace(state, database, archive, build):
                         with path.open('rb') as reader, bundle.open(name, 'w', force_zip64=True) as writer:
                             files[name] = _copy(reader, writer)
                     manifest = dict(format=FORMAT, build=build, createdAt=datetime.now(timezone.utc).isoformat(),
-                                    database=metadata, browserProfile='excluded', files=files)
+                                    database=metadata, browserProfile='excluded', files=files, inventory=inventory)
                     bundle.writestr(MANIFEST, json.dumps(manifest, indent=2))
         with open(temporary, 'r+b') as saved:
             os.fsync(saved.fileno())
@@ -174,10 +187,14 @@ def restore_workspace(archive, target, build, key=None):
         with closing(_database(target / DATABASE, readonly=True)) as db:
             if _schema(db) != manifest['database']:
                 raise ValueError('Restored database schema does not match the backup')
+            inventory = _inventory(db)
+            if 'inventory' in manifest and inventory != manifest['inventory']:
+                raise ValueError('Restored record counts do not match the backup')
             credentials = asyncio.run(_verify_credentials(db, state, key))
-        return dict(path=str(target), build=build, integrity='ok', verifiedCredentials=credentials, files=len(files))
+        return dict(path=str(target), build=build, integrity='ok', verifiedCredentials=credentials, files=len(files),
+                    inventory=inventory)
     except BaseException:
-        shutil.rmtree(target)
+        _retry_sharing_violation(lambda: shutil.rmtree(target))
         raise
 
 
@@ -196,7 +213,7 @@ def main():
     try:
         if args.command == 'backup':
             result = export_workspace(args.state, args.database, args.archive, args.build)
-            result = dict(path=args.archive, build=args.build, files=len(result['files']))
+            result = dict(path=args.archive, build=args.build, files=len(result['files']), inventory=result['inventory'])
         else:
             result = restore_workspace(args.archive, args.target, args.build, os.getenv('CREDENTIAL_KEY') or os.getenv('HARNESS_TOKEN'))
     except (OSError, ValueError, KeyError, sqlite3.Error, BadZipFile) as error:
