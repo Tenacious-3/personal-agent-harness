@@ -241,6 +241,67 @@ class RuntimeTests(OfflineAsyncCase):
         await self.pump(3)
         self.assertTrue(all(self.runtime.store.get_task(t['id'])['status'] == 'completed' for t in tasks))
 
+    async def test_task_inspection_keeps_agent_excerpts_bounded_and_owner_detail_complete(self):
+        store = self.runtime.store
+        parent = store.create_task({'prompt': 'Coordinator'})
+        transcript = 'result ' * 1000
+        old = store.create_task({'prompt': 'Child ' * 1000, 'parentId': parent['id']})
+        store.update_task(old['id'], {'status': 'running'})
+        store.update_task(old['id'], {'status': 'completed', 'result': transcript})
+        for _ in range(13):
+            child = store.create_task({'prompt': 'Child', 'parentId': parent['id']})
+            store.update_task(child['id'], {'status': 'running'})
+            store.update_task(child['id'], {'status': 'completed'})
+        store.create_task({'prompt': 'Child of another parent', 'parentId': store.create_task({'prompt': 'Other'})['id']})
+
+        filters = {'status': 'completed', 'parentId': parent['id'], 'query': 'child'}
+        first = await self.runtime.operate('tasks_read', filters, read_only=True)
+        second = await self.runtime.operate('tasks_read', {**filters, 'before': first['nextBefore']}, read_only=True)
+        self.assertEqual(len(first['tasks']), 12)
+        self.assertEqual(len(second['tasks']), 2)
+        self.assertIn(old['id'], {task['id'] for task in second['tasks']})
+        self.assertIsNone(second['nextBefore'])
+        agent = await self.runtime.operate('tasks_read', {'id': old['id']}, read_only=True)
+        self.assertEqual(agent['truncatedFields'], ['prompt', 'result'])
+        self.assertEqual(len(agent['prompt']), 1200)
+        self.assertEqual(agent['result'], transcript[:2000])
+        _, detail = await self.request(f"/tasks/{old['id']}", method='GET')
+        self.assertEqual(detail['result'], transcript)
+        self.assertFalse(detail['canCancel'])
+
+    async def test_task_controls_report_workflow_stage_blockers_and_retry_limit(self):
+        store = self.runtime.store
+        _, workflow = await self.request('/workflows', {'prompt': 'Inspect eligible controls'})
+        workflow_id = workflow['id']
+        exhausted, other, *_ = store.workflow_tasks(workflow_id)
+        for task_id in (workflow_id, exhausted['id']):
+            store.update_task(task_id, {'status': 'running', 'attempts': 3})
+            store.update_task(task_id, {'status': 'failed'})
+        approval = store.create_approval({'taskId': other['id'], 'kind': 'skill.save', 'payload': {},
+                                          'summary': 'Specialist action needs reconciliation'})
+        store.decide_approval(approval['id'], 'approved', approval['digest'])
+        store.claim_execution(approval['id'])
+
+        for task_id in (workflow_id, exhausted['id']):
+            status, detail = await self.request(f'/tasks/{task_id}', method='GET')
+            self.assertEqual(status, 200, detail)
+            self.assertEqual(detail['workflowId'], workflow_id)
+            self.assertTrue(detail['canCancel'])
+            self.assertFalse(detail['canRetry'])
+            self.assertEqual(detail['reconciliationTaskId'], other['id'])
+            status, refused = await self.request(f'/tasks/{task_id}/retry', {})
+            self.assertEqual(status, 400, refused)
+            self.assertEqual(refused['error'], detail['retryBlockedReason'])
+
+        store.mark_action_uncertain(approval['id'], 'Synthetic interruption')
+        store.reconcile_action(approval['id'], 'failed', 'Checked the fixture destination')
+        status, refusal = await self.request(f'/workflows/{workflow_id}/retry', {})
+        self.assertEqual(status, 400, refusal)
+        _, detail = await self.request(f"/tasks/{exhausted['id']}", method='GET')
+        self.assertEqual(detail['retryBlockedReason'], 'Workflow retry limit reached')
+        self.assertEqual(refusal['error'], detail['retryBlockedReason'])
+        self.assertFalse(detail['canRetry'])
+
     async def test_approval_digest_rejection_and_exactly_once_execution(self):
         async def proposal(selector):
             status, approval = await self.request('/actions', {'kind': 'browser.click', 'payload': {'tabId': 'tab', 'selector': selector}, 'summary': 'Synthetic public click'})

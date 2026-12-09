@@ -17,6 +17,7 @@ import httpx
 import uvicorn
 from playwright.sync_api import sync_playwright, expect
 
+from harness.agents.workflows import research_workflow
 from harness.api.server import create_app
 from harness.application.runtime import Runtime
 from harness.core.config import Config
@@ -108,9 +109,10 @@ class UIAcceptance(unittest.TestCase):
 
     def test_retained_approval_keeps_task_waiting_after_restart(self):
         seeded = False
+        workflow_id = None
 
         def factory(config, store):
-            nonlocal seeded
+            nonlocal seeded, workflow_id
             store.set_setting("nightlyDreamEnabled", False)
             if not seeded:
                 task = store.create_task({"prompt": "Retained approval acceptance task"})
@@ -127,6 +129,17 @@ class UIAcceptance(unittest.TestCase):
                             store.update_task(other['id'], {'status': 'running'})
                             store.update_task(other['id'], {'status': 'completed'})
                 store._tx(seed_approvals)
+                workflow_id = store.create_workflow(research_workflow('Retained workflow needing reconciliation'))['id']
+                store.update_task(workflow_id, {'status': 'running'})
+                store.update_task(workflow_id, {'status': 'failed'})
+                stage = store.workflow_tasks(workflow_id)[0]
+                observed = store.create_approval({
+                    'taskId': stage['id'], 'kind': 'skill.save', 'payload': {},
+                    'summary': 'Exact retained stage approval',
+                })
+                store.decide_approval(observed['id'], 'approved', observed['digest'])
+                store.claim_execution(observed['id'])
+                store.mark_action_uncertain(observed['id'], 'Synthetic stage interruption')
                 seeded = True
             return Runtime(config, store=store, runner=synthetic_runner)
 
@@ -191,6 +204,11 @@ class UIAcceptance(unittest.TestCase):
                                 guest.get_by_label("Workspace access token").fill(TOKEN)
                                 guest.get_by_role("button", name="Connect workspace", exact=True).click()
                                 expect(guest.get_by_text("Fixture approval 0", exact=True)).to_be_visible()
+                                guest.goto(f'{origin}/#/tasks?id={workflow_id}')
+                                expect(guest.get_by_role('button', name='Retry workflow (may use model tokens)', exact=True)).to_be_disabled()
+                                expect(guest.get_by_text('Reconcile uncertain actions before retrying', exact=True)).to_be_visible()
+                                guest.get_by_role('button', name='Review action outcome', exact=True).click()
+                                expect(guest.get_by_text('Exact retained stage approval', exact=True)).to_be_visible()
                                 guest.goto(origin + '/#/tasks?id=missing-task')
                                 expect(guest.get_by_role('alert')).to_contain_text('Task not found')
                             finally:

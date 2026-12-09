@@ -118,28 +118,29 @@ export function Tasks({
               {Boolean(item.error) && (
                 <p className="task-error">{txt(item.error)}</p>
               )}
-              {item.status === "waiting_approval" && (
+              {item.status === "waiting_approval" && item.requiresReconciliation !== true && (
                 <Button
                   label="Review pending actions"
                   variant="secondary"
-                  onClick={() => navigate("Approvals", txt(item.id), "task")}
+                  onClick={() => navigate("Approvals", txt(item.approvalReviewTaskId || item.id), "task")}
                 />
               )}
               <div className="button-row">
                 {!selected && <Button label="Inspect task" onClick={() => navigate("Tasks", txt(item.id))} />}
-                {['queued', 'running', 'waiting_approval', 'failed'].includes(txt(item.status)) && <Button
-                  label="Cancel task" isDisabled={action.busy}
+                {item.canCancel === true && <Button
+                  label={item.workflowId ? "Cancel workflow" : "Cancel task"} isDisabled={action.busy}
                   onClick={() => void action.run(() => api(`/tasks/${encodeURIComponent(txt(item.id))}/cancel`, {}))}
                 />}
                 {item.status === 'failed' && <Button
-                  label="Retry task (may use model tokens)"
-                  isDisabled={action.busy || item.requiresReconciliation === true || item.requiresApprovalReview === true}
+                  label={item.workflowId ? "Retry workflow (may use model tokens)" : "Retry task (may use model tokens)"}
+                  isDisabled={action.busy || item.canRetry !== true}
                   onClick={() => void action.run(() => api(`/tasks/${encodeURIComponent(txt(item.id))}/retry`, {}))}
                 />}
               </div>
+              {Boolean(item.retryBlockedReason) && <p className="task-error">{txt(item.retryBlockedReason)}</p>}
               {item.requiresApprovalReview === true && item.requiresReconciliation !== true && item.status === 'failed' &&
-                <Button label="Review pending actions before retrying" onClick={() => navigate("Approvals", txt(item.id), "task")} />}
-              {item.requiresReconciliation === true && <Button label="Review action outcome before retrying" onClick={() => navigate("Approvals", txt(item.id), "task")} />}
+                <Button label="Review pending actions before retrying" onClick={() => navigate("Approvals", txt(item.approvalReviewTaskId), "task")} />}
+              {item.requiresReconciliation === true && <Button label="Review action outcome" onClick={() => navigate("Approvals", txt(item.reconciliationTaskId), "task")} />}
               {Boolean(item.parentId) && selected && <Button label="Open parent task" onClick={() => navigate("Tasks", txt(item.parentId))} />}
               {item.kind === "dream" &&
                 item.status === "completed" &&
