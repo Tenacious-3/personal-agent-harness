@@ -1,6 +1,7 @@
 import json
 import asyncio
 import os
+from contextlib import closing
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -91,6 +92,90 @@ class DocumentTests(unittest.TestCase):
         updated = self.save({**held, 'expectedRevision': held['revision'], 'content': 'Postgres is Aurora’s checkpoint store.'}, owner=True)
         self.assertFalse(updated['needsReview'])
         self.assertIn('Postgres', recall.read('document', related['id'])['content'])
+
+    def test_ingested_and_edited_notes_cannot_reintroduce_corrected_claims(self):
+        primary = self.save()
+        independent = self.store.add_message('user', 'Record this separate database decision.')
+        unaffected = self.save({**self.body, 'path': 'memory/agent/operations.md', 'content': 'Aurora ships on Mondays.'})
+        corrected = self.save({**primary, 'expectedRevision': 1,
+                               'content': 'Aurora uses Postgres checkpoints.'}, owner=True)
+
+        late = self.save({**self.body, 'path': 'memory/agent/recreated.md',
+                          'content': 'Scheduled checkpoints in Aurora depend on sqlite.'})
+        revised = self.save({**unaffected, 'expectedRevision': 1,
+                             'content': 'Use SQLite for the Aurora checkpoints.'})
+        unrelated = self.save({**self.body, 'path': 'memory/agent/independent.md',
+                              'content': 'This other project can use SQLite.',
+                              'sourceIds': ['message:' + independent['id']]})
+        self.assertEqual(late['correction'], {'id': primary['id'], 'revision': corrected['revision']})
+        self.assertTrue(revised['needsReview'])
+        self.assertFalse(unrelated['needsReview'])
+        results = RecallIndex(self.store).search('Aurora Postgres checkpoints sqlite')['results']
+        self.assertEqual(results[0]['id'], corrected['id'])
+        self.assertFalse({late['id'], revised['id']} & {result['id'] for result in results})
+        stale_query_results = RecallIndex(self.store).search('SQLite')['results']
+        self.assertEqual(stale_query_results[0]['id'], corrected['id'])
+        self.assertEqual(sum(result['id'] == corrected['id'] for result in results), 1)
+        packet = build_context_packet(self.store, 'SQLite')
+        self.assertIn(corrected['id'], {source['id'] for source in packet['sources']})
+        self.assertNotIn(late['id'], {source['id'] for source in packet['sources']})
+
+    def test_later_owner_revision_can_restore_a_previously_superseded_term(self):
+        primary = self.save()
+        corrected = self.save({**primary, 'expectedRevision': 1,
+                               'content': 'Aurora uses Postgres checkpoints.'}, owner=True)
+        self.save({**corrected, 'expectedRevision': corrected['revision'],
+                   'content': 'Aurora uses SQLite checkpoints again after a rollback.'}, owner=True)
+
+        current = self.save({**self.body, 'path': 'memory/agent/current.md',
+                             'content': 'SQLite checkpoints are active again for Aurora.'})
+        outdated = self.save({**self.body, 'path': 'memory/agent/retired.md',
+                              'content': 'Postgres remains the checkpoint store.'})
+        self.assertFalse(current['needsReview'])
+        self.assertTrue(outdated['needsReview'])
+
+    def test_owner_revision_can_restore_a_term_after_detaching_its_source(self):
+        primary = self.save()
+        corrected = self.save({**primary, 'expectedRevision': 1, 'sourceIds': [],
+                               'content': 'Aurora uses Postgres checkpoints.'}, owner=True)
+        self.save({**corrected, 'expectedRevision': corrected['revision'],
+                   'content': 'Aurora uses SQLite checkpoints again after a rollback.'}, owner=True)
+        current = self.save({**self.body, 'path': 'memory/agent/current.md',
+                             'content': 'SQLite checkpoints are active again for Aurora.'})
+        self.assertFalse(current['needsReview'])
+
+    def test_forgotten_correction_terms_do_not_remain_in_lineage_metadata(self):
+        primary = self.save()
+        memory = self.store.save_memory({'text': 'SQLite', 'source': 'manual', 'provenance': 'explicit'})
+        self.save({**primary, 'expectedRevision': 1, 'content': 'Aurora uses Postgres checkpoints.'}, owner=True)
+        held = self.save({**self.body, 'path': 'memory/agent/retired.md', 'content': 'SQLite remains active.'})
+        self.assertTrue(held['needsReview'])
+        self.assertEqual(self.store.db.execute('SELECT count(*) FROM memory_document_correction_terms').fetchone()[0], 1)
+
+        self.store.forget_memory(memory['id'])
+
+        self.assertEqual(self.store.db.execute('SELECT count(*) FROM memory_document_correction_terms').fetchone()[0], 0)
+        self.assertEqual(self.store.db.execute('SELECT count(*) FROM memory_document_review').fetchone()[0], 0)
+
+    def test_correction_scope_survives_database_restart(self):
+        with RetryTemporaryDirectory() as folder:
+            database = Path(folder) / 'state.sqlite'
+            with closing(LocalStore(database)) as store:
+                docs = MemoryDocuments(store)
+                source = store.add_message('user', 'Record the deployment configuration.')
+                body = {'path': 'memory/agent/deployment.md', 'sourceIds': ['message:' + source['id']]}
+                note = docs.save({**body, 'content': 'Use S3 for backups and keep audit logs.'}, privacy_revision=0)
+                correction = docs.save({**note, 'expectedRevision': 1,
+                                        'content': 'Use R2 and retain audit logs.'}, owner=True, privacy_revision=0)
+            with closing(LocalStore(database)) as store:
+                docs = MemoryDocuments(store)
+                related = docs.save({**body, 'path': 'memory/agent/late.md',
+                                     'content': 'The backup destination is s3.'}, privacy_revision=store.revision())
+                independent = docs.save({**body, 'path': 'memory/agent/audit.md',
+                                         'content': 'Keep audit logs.'}, privacy_revision=store.revision())
+                self.assertEqual(related['correction'], {'id': note['id'], 'revision': correction['revision']})
+                self.assertFalse(independent['needsReview'])
+                self.assertNotIn(related['id'], [item['id'] for item in RecallIndex(store).search('backup')['results']])
 
 
 class DocumentRuntimeTests(OfflineAsyncCase):

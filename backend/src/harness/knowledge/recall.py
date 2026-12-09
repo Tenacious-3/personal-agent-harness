@@ -1,6 +1,8 @@
 """Model-free retrieval over retained local work, with source-synchronized FTS."""
 import re
 
+from harness.knowledge.documents import MemoryDocuments
+
 
 SOURCES = {
     'message': ('messages', "role || ' conversation'", 'content', 'created_at', '1'),
@@ -46,6 +48,9 @@ class RecallIndex:
         if not terms:
             return {'results': [], 'modelCalls': 0}
         expression = ' OR '.join('"' + term + '"' for term in terms)
+        limit = max(1, min(20, int(limit)))
+        corrections = MemoryDocuments(self.store).corrections_for_query(query, limit)
+        correction_ids = {row['source_id'] for row in corrections}
         rows = self.store.db.execute('''SELECT kind,source_id,title,created_at,
             snippet(recall_index,3,'[',']',' … ',48) AS excerpt
             FROM recall_index WHERE recall_index MATCH ? AND (kind!='document' OR NOT EXISTS
@@ -53,7 +58,9 @@ class RecallIndex:
             ORDER BY (kind='document' AND EXISTS (SELECT 1 FROM memory_documents d
                 WHERE d.id=recall_index.source_id AND d.provenance='user_reviewed')) DESC,
                 bm25(recall_index),created_at DESC LIMIT ?''',
-            (expression, max(1, min(20, int(limit))))).fetchall()
+            (expression, limit)).fetchall()
+        rows = (corrections + [row for row in rows
+                               if row['kind'] != 'document' or row['source_id'] not in correction_ids])[:limit]
         return {'results': [dict(id=r['source_id'], kind=r['kind'], title=r['title'][:160],
                                 excerpt=r['excerpt'][:600], createdAt=int(r['created_at'])) for r in rows], 'modelCalls': 0}
 

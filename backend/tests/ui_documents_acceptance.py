@@ -14,9 +14,18 @@ from tests.ui_acceptance import ROOT,TOKEN,serve
 
 class DocumentUIAcceptance(unittest.TestCase):
     def test_agent_documents_owner_review_and_restart(self):
+        original_refs = []
+
         async def runner(config,prompt,context,caps):
+            if prompt == 'Save another storage note from the first conversation source.':
+                await caps.operate('memory_documents', json.dumps(dict(action='save',
+                    path='memory/agent/project/stale-after-restart.md', content='sqlite is still the storage engine.',
+                    sourceIds=original_refs)))
+                caps.on_usage(10, 10)
+                return 'Saved a new inference from the original source.'
             doc_source=context.split('USER [')[-1].split(']')[0]
             refs=['message:'+doc_source]
+            original_refs[:] = refs
             first=await caps.operate('memory_documents',json.dumps(dict(action='save',path='memory/agent/project/architecture.md',content='SQLite stores authoritative state.',sourceIds=refs)))
             await caps.operate('memory_documents',json.dumps(dict(action='save',path='memory/agent/procedures/review.md',content='Review actual execution receipts.',sourceIds=refs)))
             await caps.operate('memory_documents',json.dumps(dict(action='save',path='memory/agent/project/storage.md',content='SQLite is the project storage engine.',sourceIds=refs)))
@@ -100,7 +109,17 @@ class DocumentUIAcceptance(unittest.TestCase):
                         page.goto(restarted)
                         page.get_by_label('Workspace access token',exact=True).fill(TOKEN)
                         page.get_by_role('button',name='Connect workspace',exact=True).click()
+                        page.get_by_label('Message your assistant', exact=True).fill('Save another storage note from the first conversation source.')
+                        page.get_by_role('button', name='Send message', exact=True).click()
+                        expect(page.get_by_text('Saved a new inference from the original source.', exact=True)).to_be_visible()
                         page.get_by_role('button',name='Memory',exact=True).click()
+                        page.get_by_role('button', name='Open document memory/agent/project/stale-after-restart.md', exact=True).click()
+                        expect(page.get_by_text('put this document on hold', exact=False)).to_be_visible()
+                        self.assertNotIn('sqlite', (root/'.assistant/workspace/memory/agent/project/stale-after-restart.md').read_text())
+                        with httpx.Client(base_url=restarted, trust_env=False, headers={'Authorization': 'Bearer '+TOKEN}) as api:
+                            results = api.post('/api/recall/search', json={'query': 'SQLite'}).json()['results']
+                            self.assertEqual(results[0]['title'], 'memory/agent/project/decisions.md')
+                            self.assertNotIn('memory/agent/project/stale-after-restart.md', [result['title'] for result in results])
                         page.get_by_role('button',name='Open document memory/agent/project/decisions.md',exact=True).click()
                         page.get_by_role('button',name='Remove document',exact=True).click()
                         expect(page.get_by_text('Document and its versions removed. Source conversations are retained.',exact=True)).to_be_visible()
