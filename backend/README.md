@@ -65,9 +65,10 @@ Contradictions expressed without matching terms still need manual review.
 ## Nightly dreams
 
 Open **Schedules** and find **Nightly dreams** to see the effective timezone
-and next run, disable the schedule, or enter an IANA timezone. Signing in uses
-the browser's device timezone by default. A manual setting takes priority
-until you select **Use browser timezone**. The app requests no location access.
+and next run, disable the schedule, or enter an IANA timezone. Select
+**Use browser timezone** to use the device setting. A manual override persists
+until you change it. The app uses the workspace default until you choose a
+timezone and does not request location access.
 
 The local runtime starts a reflection at 3:00 a.m. on the effective local
 date. If the time repeats, it uses the first occurrence. If a clock change

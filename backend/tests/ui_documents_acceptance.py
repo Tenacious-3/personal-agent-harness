@@ -56,6 +56,8 @@ class DocumentUIAcceptance(unittest.TestCase):
 
                     with serve(config, factory) as origin:
                         connect(origin)
+                        expect(page.get_by_text('Timezone: America/Toronto (Workspace default).', exact=True)).to_be_visible()
+                        page.get_by_role('button', name='Use browser timezone').click()
                         expect(page.get_by_text('Timezone: Asia/Tokyo (Browser setting).', exact=True)).to_be_visible(timeout=10000)
                         page.get_by_label('Nightly dream IANA timezone').fill('America/Toronto')
                         page.get_by_role('button', name='Save nightly dream timezone').click()
