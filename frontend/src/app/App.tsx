@@ -70,7 +70,7 @@ export function App() {
     document.documentElement.style.colorScheme=mode;
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content",mode==="dark"?"#191919":"#f6f5f3");
   },[mode]);
-  const verifyConnection=async(candidate:string)=>{
+  const verifyConnection=async(candidate:string, captureTimezone=false)=>{
     if(!candidate||connectLock.current)return;
     connectLock.current=true;setConnecting(true);setConnectionError("");
     const attempt=++generation.current;
@@ -82,6 +82,10 @@ export function App() {
       }
       tokenRef.current=candidate;setSession("harness-token",candidate);
       setRuntime(status);setToken(candidate);setDraft("");
+      if(captureTimezone){
+        const browserTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if(browserTimezone)void createApi(candidate)("/settings",{browserTimezone},"PATCH").catch(()=>{});
+      }
     }catch(cause){
       if(attempt!==generation.current)return;
       if(cause instanceof ApiError&&cause.status===401){
@@ -95,7 +99,7 @@ export function App() {
     if(bootStarted.current)return;bootStarted.current=true;
     void verifyConnection(session("harness-token"));
   },[]);
-  const connect=()=>{void verifyConnection(draft.trim());};
+  const connect=()=>{void verifyConnection(draft.trim(),true);};
   const disconnect=()=>{
     generation.current+=1;tokenRef.current="";setSession("harness-token","");
     workspaceDrafts.close();setWorkspaceDrafts(createDraftStore(false));

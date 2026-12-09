@@ -146,7 +146,10 @@ export function Tasks({
                 <Button label="Review pending actions before retrying" onClick={() => navigate("Approvals", txt(item.approvalReviewTaskId), "task")} />}
               {item.requiresReconciliation === true && <Button label="Review action outcome" onClick={() => navigate("Approvals", txt(item.reconciliationTaskId), "task")} />}
               {Boolean(item.parentId) && selected && <Button label="Open parent task" onClick={() => navigate("Tasks", txt(item.parentId))} />}
-              {item.kind === "dream" &&
+              {Boolean(item.dreamDocumentId) && (
+                <Button label="Open nightly dream" onClick={() => navigate("History", txt(item.dreamDocumentId), "document")} />
+              )}
+              {item.kind === "dream" && !item.nightlyDream &&
                 item.status === "completed" &&
                 Boolean(item.result) && (
                   <div className="dream-review">

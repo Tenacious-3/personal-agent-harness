@@ -20,6 +20,7 @@ from harness.knowledge.memory import build_context, build_context_packet, sync_m
 from harness.knowledge.recall import RecallIndex
 from harness.scheduling.proactivity import select_update
 from harness.scheduling.cron import next_cron_time, next_interval_time
+from harness.scheduling.nightly_dreams import MAX_ATTEMPTS as DREAM_MAX_ATTEMPTS, SCHEDULE_ID as DREAM_SCHEDULE_ID, NightlyDreams
 from harness.persistence.store import LocalStore
 from harness.persistence.chat_turns import ChatTurns
 from harness.agents.workflows import research_workflow, workflow_task_id
@@ -61,6 +62,7 @@ class Runtime:
         self.chat_turns = ChatTurns(self.store, self.chats)
         self.chat_turns.recover()
         self.documents = MemoryDocuments(self.store)
+        self.nightly_dreams = NightlyDreams(self.store, self.documents)
         self.templates = WorkflowTemplates(self.store)
         self.history_index = HistoryIndex(self.store)
         self.recall = RecallIndex(self.store)
@@ -85,9 +87,9 @@ class Runtime:
 
     async def start(self):
         self.stopping = False
-        if self.store.get_setting('nightlyDreamEnabled') is not False and not any(s['id'] == 'nightly-dream' for s in self.store.list_schedules()):
-            timezone = self.store.get_setting('timezone') or 'America/Toronto'
-            self.store.save_schedule(dict(id='nightly-dream', prompt='Consolidate recent context into evidence-backed memory proposals. Preserve user corrections.', kind='dream', cron='0 3 * * *', timezone=timezone, runAt=next_cron_time('0 3 * * *', timezone)))
+        self.nightly_dreams.sync()
+        if self.store.get_setting('memoryProjectionStale') and self.nightly_dreams.has_saved_dreams():
+            await self.project_memory()
         await self.tick()
         self.timer = asyncio.create_task(self._loop())
 
@@ -506,7 +508,9 @@ class Runtime:
         reconciliation = next((id_ for id_ in affected if self.store.has_task_approval(id_, ('uncertain', 'executing'))), None)
         retry_blocked = self.task_retry_blocker(target, stages, approval, reconciliation, workflow_id)
         terminal = ('completed', 'cancelled')
-        return {**task, 'workflowId': workflow_id,
+        dream = self.nightly_dreams.get(task['id']) if task['kind'] == 'dream' else None
+        return {**task, 'workflowId': workflow_id, 'nightlyDream': bool(dream),
+                'dreamDocumentId': dream['retained_document_id'] if dream else None,
                 'canCancel': task['status'] not in terminal and target['status'] not in terminal,
                 'canRetry': task['status'] == 'failed' and retry_blocked is None,
                 'retryBlockedReason': retry_blocked if task['status'] == 'failed' else None,
@@ -524,6 +528,11 @@ class Runtime:
             return 'Reconcile uncertain actions before retrying'
         if approval:
             return 'Resolve pending approvals before retrying'
+        if target['kind'] == 'dream' and self.nightly_dreams.get(target['id']):
+            if target['attempts'] >= DREAM_MAX_ATTEMPTS:
+                return 'Nightly dream retry limit reached'
+            if not self.nightly_dreams.settings()['nightlyDreamEnabled']:
+                return 'Enable nightly dreams before retrying'
         if any(stage['status'] == 'failed' and stage['attempts'] >= 3 for stage in stages):
             return 'Workflow retry limit reached'
         return None
@@ -603,9 +612,11 @@ class Runtime:
 
     async def tick(self, now=None):
         if self.ticking or self.stopping: return
-        self.ticking = True; now = now or now_ms()
+        self.ticking = True; now = now_ms() if now is None else now
         try:
-            for schedule in [s for s in self.store.list_schedules() if s['status'] == 'active' and s['nextRunAt'] <= now][:20]:
+            self.nightly_dreams.dispatch(now)
+            for schedule in [s for s in self.store.list_schedules() if s['id'] != DREAM_SCHEDULE_ID
+                             and s['status'] == 'active' and s['nextRunAt'] <= now][:20]:
                 next_ = next_cron_time(schedule['cron'], schedule['timezone'], now) if schedule['cron'] else next_interval_time(schedule['nextRunAt'], schedule['intervalSeconds'], now) if schedule['intervalSeconds'] else None
                 self.store.dispatch_occurrence(schedule['id'], now, next_)
             self.advance_workflows()
@@ -623,6 +634,9 @@ class Runtime:
     async def run_task(self, task):
         try:
             task = self.store.update_task(task['id'], {'status': 'running'})
+            if task['kind'] == 'dream' and (occurrence := self.nightly_dreams.get(task['id'])):
+                await self.nightly_dreams.reflect(self, task, occurrence)
+                return
             revision = self.store.revision(); source_ids = [m['id'] for m in self.store.list_messages(24)]
             previous = [{k: a[k] for k in ('kind', 'status', 'result', 'error')} for a in self.store.task_approvals(task['id'])]
             children = [{k: t[k] for k in ('id', 'status', 'result')} for t in self.store.child_tasks(task['id'])]

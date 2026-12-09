@@ -78,7 +78,7 @@ async def sync_memory_files(store, workspace, document_cache=None):
     for path in tracked:
         if os.path.normcase(path) in wanted_keys:
             continue
-        if not (path.startswith('memory/agent/') or re.fullmatch(r'memory/(daily/\d{4}-\d{2}-\d{2}|people/[a-f0-9-]+)\.md', path)):
+        if not (path.startswith('memory/agent/') or re.fullmatch(r'memory/((?:daily|dreams)/\d{4}-\d{2}-\d{2}|people/[a-f0-9-]+)\.md', path)):
             continue
         if revision != snapshot():
             return report

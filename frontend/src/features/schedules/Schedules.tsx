@@ -6,6 +6,7 @@ import { txt, list, time } from "../../lib/format";
 import { useResource } from "../../hooks/useResource";
 import { useAction } from "../../hooks/useAction";
 import { Empty, Card, Status, Feedback, Refresh } from "../../components/ui";
+import { NightlyDreamSettings } from "./NightlyDreamSettings";
 
 export function Schedules({ api }: { api: Api }) {
   const resource = useResource(api, "/schedules");
@@ -20,7 +21,7 @@ export function Schedules({ api }: { api: Api }) {
   const [timezone, setTimezone] = useState(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   );
-  const items = list(resource.data, "schedules");
+  const items = list(resource.data, "schedules").filter(item => item.id !== "nightly-dream");
   const save = () =>
     void action.run(async () => {
       const payload: Item = {
@@ -45,6 +46,7 @@ export function Schedules({ api }: { api: Api }) {
     });
   return (
     <>
+      <NightlyDreamSettings api={api} />
       <Feedback
         loading={resource.loading}
         error={resource.error || action.error}
