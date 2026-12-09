@@ -12,6 +12,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from harness.core.utils import record_action_dispatch
+
 MAX_BYTES = 1024 * 1024
 EXTENSIONS = {".md", ".txt", ".json", ".csv", ".html", ".py", ".js", ".mjs", ".css", ".svg"}
 _RESERVED = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
@@ -143,6 +145,7 @@ class WorkspaceService:
                     _retry_sharing_violation(temporary.unlink)
                 except FileNotFoundError:
                     pass
+        record_action_dispatch()
         await asyncio.to_thread(store)
         return {"path": path, "size": len(data)}
 
@@ -192,12 +195,15 @@ class WorkspaceService:
             image = "node:22-alpine"
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./:@-]*", image):
             raise ValueError("Invalid Docker image")
+        if not shutil.which("docker"):
+            raise RuntimeError("Docker is unavailable. Install Docker and preload the selected image; automatic image pulls are disabled.")
         container = f"assistant-script-{uuid.uuid4()}"
         argv = ["run", "--rm", "--pull=never", "--name", container, "--network=none", "--read-only",
                 "--memory=256m", "--cpus=1", "--pids-limit=64", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                 "--user=65534:65534", "--tmpfs=/tmp:rw,noexec,nosuid,size=32m", "--mount",
                 f"type=bind,src={self.root},dst=/workspace,readonly", "--workdir=/workspace", image,
                 "python" if language == "python" else "node", f"/workspace/{path}", *args]
+        record_action_dispatch()
         try:
             process = await asyncio.create_subprocess_exec("docker", *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         except (FileNotFoundError, OSError) as exc:

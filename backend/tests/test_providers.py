@@ -88,6 +88,18 @@ class ProviderTests(OfflineAsyncCase):
         self.assertEqual(self.requests[-1].headers['Idempotency-Key'],'exact-approval-id')
         self.config.mastodon_base_url='https://other.example.org'
         with self.assertRaisesRegex(ValueError,'origin changed'):await self.registry.read('mastodon','home',{})
+    async def test_provider_write_rechecks_account_after_awaited_preflight(self):
+        await self.registry.connect_token('mastodon', TOKEN)
+        payload = await self.registry.bind_write('mastodon.publish', {'text': 'Synthetic note', 'visibility': 'private'})
+
+        async def revoke_during_preflight(_origin):
+            await self.registry.disconnect('mastodon')
+
+        self.validator.side_effect = revoke_during_preflight
+        with self.assertRaisesRegex(ValueError, 'not connected'):
+            await self.registry.execute_write('mastodon.publish', payload, 'approval-id')
+        self.assertFalse(any(request.url.path == '/api/v1/statuses' for request in self.requests))
+
     async def test_removed_provider_is_not_listed_and_cannot_be_used(self):
         providers=await self.registry.status()
         self.assertEqual({p['provider'] for p in providers},{'slack','mastodon','shopify','homeassistant'})

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../../components/controls";
 import { type Api, type Item } from "../../api/client";
-import { txt, pretty, list, time } from "../../lib/format";
+import { txt, pretty, list, obj, time } from "../../lib/format";
 import { useResource } from "../../hooks/useResource";
 import { useAction } from "../../hooks/useAction";
 import type { Navigate } from "../../app/navigation";
@@ -13,6 +13,10 @@ import {
   Area,
   Refresh,
 } from "../../components/ui";
+
+function wasNotSent(item: Item) {
+  return item.status === "failed" && obj(item.result).delivery === "not_dispatched";
+}
 
 function ReconcileAction({
   item,
@@ -114,7 +118,7 @@ export function Approvals({ api, recordId, recordKind, navigate }: { api: Api; r
             <div className="record-body">
               <div className="task-heading">
                 <h3>{txt(item.summary) || txt(item.kind)}</h3>
-                <Status value={item.status} />
+                <Status value={wasNotSent(item) ? "not_sent" : item.status} />
               </div>
               <div className="record-meta">
                 <span>{txt(item.kind)}</span>
@@ -159,7 +163,7 @@ export function Approvals({ api, recordId, recordKind, navigate }: { api: Api; r
                   />
                 </div>
               )}
-              {Boolean(item.result) && (
+              {Boolean(item.result) && !wasNotSent(item) && (
                 <details>
                   <summary>Execution result</summary>
                   <pre>{pretty(item.result)}</pre>
@@ -167,6 +171,9 @@ export function Approvals({ api, recordId, recordKind, navigate }: { api: Api; r
               )}
               {Boolean(item.error) && (
                 <p className="task-error">{txt(item.error)}</p>
+              )}
+              {wasNotSent(item) && (
+                <p>Resolve the preflight issue and request a new approval if the action is still needed.</p>
               )}
               {item.status === "uncertain" && (
                 <ReconcileAction

@@ -67,7 +67,7 @@
 .workspace-page-content .goal-steps { color: var(--ws-muted); font-size: 12px; padding-left: 18px; }
 .workspace-page-content .pill,.settings-connectors .pill { color: var(--ws-muted); background: var(--ws-hover); border-color: var(--ws-line); font-size: 10px; padding: 4px 10px; }
 .workspace-page-content .status-completed,.workspace-page-content .status-connected { color: light-dark(#256b43,#9ed5af); background: light-dark(#e6f1e9,#24382c); }
-.workspace-page-content .status-failed,.workspace-page-content .status-rejected { color: light-dark(#983a32,#f0aaa1); background: light-dark(#fae9e7,#3e2928); }
+.workspace-page-content .status-failed,.workspace-page-content .status-not_sent,.workspace-page-content .status-rejected { color: light-dark(#983a32,#f0aaa1); background: light-dark(#fae9e7,#3e2928); }
 .workspace-page-content .status-running,.workspace-page-content .status-executing { color: light-dark(#2c6388,#a9cfe8); background: light-dark(#e7eff6,#253644); }
 .workspace-page-content .status-pending,.workspace-page-content .status-waiting_approval,.workspace-page-content .status-uncertain { color: light-dark(#7b5e23,#e4c28d); background: light-dark(#f6eddc,#3b3023); }
 .workspace-page-content details,.settings-connectors details { color: var(--ws-muted); line-height: 1.7; }

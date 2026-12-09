@@ -25,7 +25,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from harness.integrations.browser import validate_browser_url, is_public_browser_address
 from harness.integrations.credentials import CredentialCipher
-from harness.core.utils import ActionPreflightError, safe_error
+from harness.core.utils import ActionPreflightError, record_action_dispatch, safe_error
 from harness.integrations.failures import ConnectorFailure, transport_failure
 
 MAX_RESPONSE = 1024 * 1024
@@ -272,13 +272,15 @@ class MCPRegistry:
         async with self.lock:
             return self._bound(self._load(payload['id']), payload['tool'], payload['arguments'], 'approval')
 
-    async def _call(self, connection, bound):
+    async def _call(self, connection, bound, *, dispatch_write=False):
         async with self._session(connection) as session:
             listed = await session.list_tools()
             if len(listed.tools) > 20 or listed.nextCursor: raise ValueError('MCP tool catalogue changed; reconnect')
             current = next((_descriptor(t, connection['token']) for t in listed.tools if t.name == bound['tool']), None)
             if not current or current['fingerprint'] != bound['fingerprint']:
                 raise ValueError('MCP tool schema changed; reconnect and review grants')
+            if dispatch_write:
+                record_action_dispatch()
             result = await session.call_tool(bound['tool'], bound['arguments'])
             if result.isError: raise ValueError('MCP tool reported failure')
             text = '\n'.join(block.text for block in result.content if getattr(block, 'type', None) == 'text')
@@ -307,5 +309,5 @@ class MCPRegistry:
                 if current != payload: raise ValueError('MCP connection or grant changed; request a fresh approval')
             except (ValueError, RuntimeError) as error:
                 raise ActionPreflightError(safe_error(error)) from None
-            return await self._call(connection, current)
+            return await self._call(connection, current, dispatch_write=True)
 

@@ -27,7 +27,7 @@ import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from harness.integrations.credentials import CredentialCipher
-from harness.core.utils import ActionPreflightError, safe_error
+from harness.core.utils import ActionPreflightError, record_action_dispatch, safe_error
 from harness.integrations.failures import ConnectorFailure, request_connector, response_failure
 
 GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
@@ -301,6 +301,8 @@ class GoogleConnector:
                 except (ValueError, RuntimeError, httpx.HTTPError) as error:
                     if method == 'GET': raise
                     raise ActionPreflightError(safe_error(error)) from None
+                if method != 'GET':
+                    record_action_dispatch()
                 result = await self._request_json(url, method=method, json_body=json_body,
                     headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
                 return json.loads(json.dumps(result).replace(token, "[redacted]"))

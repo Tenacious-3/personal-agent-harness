@@ -109,8 +109,12 @@ approval/execution lifecycle. See `GOOGLE-WORKSPACE.md` for scopes and limits.
 
 The model proposes tools and consumes actual results. External writes pass
 through immutable approvals with an expiry and SHA-256 digest. An owner decision
-permits one atomic execution claim. A failed/interrupted write is uncertain
-until checked; recording a checked outcome does not execute it again.
+permits one atomic execution claim. The runtime records the dispatch attempt
+before invoking the destination write. A rejection or interruption while still
+in preflight is recorded as not sent and needs a fresh approval if the action
+is still required. An interruption or failure after dispatch leaves the outcome
+uncertain until checked. Recording a checked outcome never repeats the write.
+Old in-flight records without a preflight marker still require review.
 
 Task and schedule state persist separately from SDK inference state. Queue
 recovery requeues bounded interrupted runs and holds uncertain writes for review.
