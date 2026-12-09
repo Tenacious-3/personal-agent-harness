@@ -79,7 +79,9 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 event = runtime.store.get_event(id_)
                 if not event: raise ValueError('Activity event not found')
                 return JSONResponse(event)
-            for name, getter in [('goals', runtime.store.list_goals), ('schedules', runtime.store.list_schedules), ('notifications', runtime.nightly_dreams.notifications), ('events', runtime.store.list_events)]:
+            if route == '/notifications':
+                return JSONResponse({'notifications': runtime.nightly_dreams.notifications()})
+            for name, getter in [('goals', runtime.store.list_goals), ('schedules', runtime.store.list_schedules), ('events', runtime.store.list_events)]:
                 if route == '/' + name: return JSONResponse({name: getter()})
             if route == '/connections': return JSONResponse({'google': await runtime.google.status(), 'providers':await runtime.providers.status()})
             if route == '/google/sheets': return JSONResponse(await runtime.sheets.list())
