@@ -110,7 +110,7 @@ def main():
                "python", "-u", "/app/scripts/container-fixture.py", capture=True)
         wait_ready()
 
-    def verify_persisted(memory_id, approval_id, schedule_id, document_id):
+    def verify_persisted(memory_id, approval_id, schedule_id, document_id, imported_item):
         if bound_database:
             assert (Path(bound_database.name)/'assistant.sqlite').is_file()
             docker('exec',container,'python','-c',"from pathlib import Path; assert not Path('/data/.assistant/assistant.sqlite').exists()")
@@ -126,6 +126,12 @@ def main():
         dream = request(f"/api/memory-documents/{dreams[0]['dreamDocumentId']}")
         assert dream['path'] == 'memory/dreams/2026-03-08.md' and dream['sourceIds']
         assert 'Synthetic dated container reflection' in request('/api/files/read?path=memory/dreams/2026-03-08.md')['content']
+        assert 'Verifiable synthetic alder import' in request(
+            '/api/context-import-sources/' + imported_item['id'])['content']
+        assert 'Verifiable synthetic alder import' in request(
+            '/api/files/read?path=' + imported_item['path'])['content']
+        assert any(item['id'] == imported_item['documentId']
+                   for item in request('/api/recall/search', {'query': 'alder'})['results'])
         approval = next(item for item in request("/api/approvals")["approvals"] if item["id"] == approval_id)
         assert approval["status"] == "completed"
         schedule = next(item for item in request("/api/schedules")["schedules"] if item["id"] == schedule_id)
@@ -157,6 +163,13 @@ def main():
         document=request('/api/memory-documents',{'path':'memory/agent/container/state.md',
             'content':'Synthetic sourced container document','sourceIds':['memory:'+memory['id']],
             'privacyRevision':request('/api/memory-documents')['privacyRevision']},expected=201)
+        import_request = {'service': 'Other', 'label': 'Container fixture',
+                          'payload': '## Scope\nSynthetic source only\n## Facts\n- Verifiable synthetic alder import'}
+        preview = request('/api/context-imports/preview', import_request)
+        receipt = request('/api/context-imports', {**import_request, 'fingerprint': preview['fingerprint'],
+            'privacyRevision': preview['privacyRevision'],
+            'selected': [{'id': 0, 'text': 'Verifiable synthetic alder import'}]}, expected=201)
+        imported_item = receipt['items'][0]
         approval = request("/api/actions", {"kind": "skill.save", "summary": "Synthetic exact procedure",
             "payload": {"name": "container-acceptance", "content": "# Synthetic approved procedure"}}, expected=201)
         decision = {"decision": "approved", "expectedDigest": approval["digest"]}
@@ -184,14 +197,14 @@ def main():
             time.sleep(.1)
         request('/api/browser/manual/end', {'lease': lease})
         verify_browser_login()
-        verify_persisted(memory["id"], approval["id"], schedule["id"],document['id'])
+        verify_persisted(memory["id"], approval["id"], schedule["id"], document['id'], imported_item)
         docker("restart", container, capture=True)
         wait_ready()
-        verify_persisted(memory["id"], approval["id"], schedule["id"],document['id'])
+        verify_persisted(memory["id"], approval["id"], schedule["id"], document['id'], imported_item)
         docker("stop", "--time", "15", container, capture=True)
         docker("rm", container, capture=True)
         start()
-        verify_persisted(memory["id"], approval["id"], schedule["id"],document['id'])
+        verify_persisted(memory["id"], approval["id"], schedule["id"], document['id'], imported_item)
         verify_browser_login()
         print("Container auth, approval/replay, scheduling, SQLite persistence, and dedicated sign-in across recreation passed")
     except BaseException:

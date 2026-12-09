@@ -19,6 +19,8 @@ function DocumentEditor({ api, documentId, navigate, action }: {
   const versionDraft=useDraft(`document:version:${documentId}`);
   const path=pathDraft.value??txt(selected?.path);
   const content=contentDraft.value??txt(selected?.content);
+  const relatedSources = [...new Set([...(selected?.sourceIds as string[] || []),
+    ...(selected?.relatedImportSources as string[] || [])])];
   const hasDraft=pathDraft.value!==undefined||contentDraft.value!==undefined;
   const version=JSON.stringify([selected?.revision,selected?.privacyRevision]);
   const needsComparison=hasDraft&&versionDraft.value!==version;
@@ -33,7 +35,8 @@ function DocumentEditor({ api, documentId, navigate, action }: {
     {selected
       ? <Card title="Inspect and correct document" actions={<Button label="Close document" variant="ghost" onClick={close}/>}>
       <p className="section-description">Your saved correction becomes owner reviewed and protected from agent overwrites. Superseded document versions are removed when you correct it.</p>
-      {selected.needsReview===true&&<Feedback notice={`A related correction at revision ${txt((selected.correction as Item)?.revision)} put this document on hold. Review the text before saving or removing it.`}/>}
+      {selected.needsReview===true&&selected.provenance==="imported"&&<Feedback notice="This imported claim may conflict with reviewed memory. Review or correct it before using it as guidance."/>}
+      {selected.needsReview===true&&selected.provenance!=="imported"&&<Feedback notice={`A related correction at revision ${txt((selected.correction as Item)?.revision)} put this document on hold. Review the text before saving or removing it.`}/>}
       <div className="stack-form">
         {needsComparison&&<div className="review-form">
           <Feedback notice="This draft needs review against the current saved revision before it can be saved."/>
@@ -43,14 +46,14 @@ function DocumentEditor({ api, documentId, navigate, action }: {
         <TextInput label="Memory document path" value={path} onChange={value=>edit(pathDraft,value)} isDisabled={action.busy||txt(selected.path).startsWith("memory/dreams/")}/>
         <Area label="Memory document content" value={content} onChange={value=>edit(contentDraft,value)} rows={10} disabled={action.busy}/>
         <div className="record-meta"><Status value={selected.provenance}/><span>Revision {txt(selected.revision)}</span></div>
-        <details><summary>Retained source references</summary><ul>{(selected.sourceIds as string[]||[]).map(reference=>{
+        <details><summary>Retained source references</summary><ul>{relatedSources.map(reference=>{
           const separator=reference.indexOf(":");
           const kind=reference.slice(0,separator);
           const sourceId=reference.slice(separator+1);
           return <li key={reference}>
             <code>{reference}</code>
             {sourceId&&kind==="event"&&<Button label="Open source event" onClick={()=>navigate("Activity",sourceId)}/>}
-            {sourceId&&["message","memory","task","workflow"].includes(kind)&&
+            {sourceId&&["message","memory","task","workflow","import","document"].includes(kind)&&
               <Button label={`Open source ${kind}`} onClick={()=>navigate("History",sourceId,kind)}/>}
           </li>;
         })}</ul></details>

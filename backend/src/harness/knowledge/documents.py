@@ -6,6 +6,7 @@ import time
 import unicodedata
 from uuid import uuid4
 
+from harness.knowledge.context_imports import forget_import_items, initialize_imports
 from harness.workspace.files import WorkspaceService
 
 
@@ -39,6 +40,7 @@ def initialize_documents(db):
       CREATE INDEX IF NOT EXISTS idx_document_correction_terms_owner ON memory_document_correction_terms(correction_id);
       CREATE INDEX IF NOT EXISTS idx_document_correction_terms_digest ON memory_document_correction_terms(term_digest);
     ''')
+    initialize_imports(db)
 
 
 def document_path(value, *, nightly=False):
@@ -76,7 +78,12 @@ class MemoryDocuments:
     def read(self,id_):
         row=self.store.db.execute('SELECT * FROM memory_documents WHERE id=?',(id_,)).fetchone()
         if not row: raise ValueError('Memory document not found')
-        return {**self.decode(row),'privacyRevision':self.store.revision()}
+        result = {**self.decode(row), 'privacyRevision': self.store.revision()}
+        related_imports = self.store.db.execute('''SELECT id FROM context_import_items
+            WHERE document_id=? ORDER BY rowid DESC LIMIT 30''', (id_,)).fetchall()
+        if related_imports:
+            result['relatedImportSources'] = [f"import:{item['id']}" for item in related_imports]
+        return result
 
     def sources(self,ids,*,cache=None,nightly=False):
         if not isinstance(ids,list) or not 1<=len(ids)<=30 or any(not isinstance(ref,str) or len(ref)>220 for ref in ids):
@@ -100,17 +107,19 @@ class MemoryDocuments:
                 result.append(source)
                 continue
             tables={'message':('messages','role'),'memory':('memories','provenance'),'task':('tasks','status'),
-                    'workflow':('workflows',None),'event':('events','type')}
+                    'workflow':('workflows',None),'event':('events','type'),
+                    'import':('context_import_items',None)}
             if kind not in tables or not id_: raise ValueError('Invalid retained document source')
             table,state=tables[kind]
             row=self.store.db.execute(f'SELECT {state or "1"} FROM {table} WHERE id=?',(id_,)).fetchone()
             if not row: raise ValueError('Retained document source not found')
-            source = dict(reference=ref,state=row[0] if state else 'saved workflow')
+            source = dict(reference=ref, state=row[0] if state else
+                          'unverified external handoff' if kind == 'import' else 'saved workflow')
             cache[ref] = source
             result.append(source)
         return result
 
-    def save(self,body,*,owner=False,privacy_revision=None,nightly=False):
+    def save(self,body,*,owner=False,privacy_revision=None,nightly=False,imported=False):
         path=document_path(body.get('path'), nightly=nightly or (owner and bool(body.get('id'))))
         content=body.get('content')
         if not isinstance(content,str) or not content.strip() or len(content)>12000: raise ValueError('Document content must have 1-12000 characters')
@@ -142,7 +151,13 @@ class MemoryDocuments:
             if duplicate and (not old or duplicate['id']!=old['id']): raise ValueError('Document path already exists; read and update that document')
             if old and (path,content,refs)==(old['path'],old['content'],old['sourceIds']) and (not owner or old['provenance']=='user_reviewed'): return old
             now=int(time.time()*1000); id_=old['id'] if old else str(uuid4()); revision=old['revision']+1 if old else 1
-            provenance='user_reviewed' if owner else 'inferred'
+            retired_imports = set()
+            if owner and old and old['content'] != content:
+                retired_imports = forget_import_items(self.store, document_ids=[id_])
+                refs = [ref for ref in refs if ref not in retired_imports]
+                self.purge(self.import_dependents(retired_imports) - {id_})
+            from_import = imported or any(ref.startswith('import:') for ref in refs) or (old and old['provenance']=='imported')
+            provenance = 'user_reviewed' if owner else 'imported' if from_import else 'inferred'
             self.store.db.execute('''INSERT INTO memory_documents VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
               path=excluded.path,path_key=excluded.path_key,content=excluded.content,source_ids=excluded.source_ids,
               provenance=excluded.provenance,revision=excluded.revision,updated_at=excluded.updated_at''',
@@ -162,7 +177,8 @@ class MemoryDocuments:
                     self.purge(self.nightly_dependents([id_]))
                 self.store.db.execute('DELETE FROM memory_document_review WHERE document_id=?',(id_,))
                 if old and old['content'] != content:
-                    self._hold_related_documents(old, content, id_, revision)
+                    correction_refs = [ref for ref in old['sourceIds'] if ref not in retired_imports]
+                    self._hold_related_documents({**old, 'sourceIds': correction_refs}, content, id_, revision)
                 self.store.db.execute("UPDATE settings SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) WHERE key='memory_revision'")
                 self.clear_summaries()
             else:
@@ -192,7 +208,7 @@ class MemoryDocuments:
             return
         self.store.db.executemany('INSERT OR REPLACE INTO memory_document_correction_terms VALUES (?,?,?,?)',
                                   ((ref, _term_digest(term), correction_id, revision) for ref in refs for term in removed))
-        for row in self.store.db.execute("SELECT id,source_ids,content FROM memory_documents WHERE provenance='inferred' AND id<>?", (correction_id,)):
+        for row in self.store.db.execute("SELECT id,source_ids,content FROM memory_documents WHERE provenance IN ('inferred','imported') AND id<>?", (correction_id,)):
             if refs.intersection(json.loads(row['source_ids'])) and removed.intersection(_claim_terms(row['content'])):
                 self._hold_document(row['id'], correction_id, revision)
 
@@ -244,9 +260,20 @@ class MemoryDocuments:
             AND ref.value IN (SELECT value FROM json_each(?))''',
             (json.dumps([f'document:{id_}' for id_ in source_ids]),))}
 
+    def import_dependents(self, source_ids):
+        if not source_ids:
+            return set()
+        return {row[0] for row in self.store.db.execute('''SELECT DISTINCT v.document_id FROM memory_document_versions v
+            JOIN json_each(v.snapshot,'$.sourceIds') ref
+            WHERE ref.value IN (SELECT value FROM json_each(?))''', (json.dumps(sorted(source_ids)),))}
+
     def purge(self,ids):
-        ids = set(ids)
-        ids.update(self.nightly_dependents(ids))
+        pending = set(ids)
+        ids = set()
+        while pending:
+            ids.update(pending)
+            retired_imports = forget_import_items(self.store, document_ids=pending)
+            pending = (self.nightly_dependents(pending) | self.import_dependents(retired_imports)) - ids
         for id_ in ids:
             self.store.db.execute('DELETE FROM memory_document_review WHERE document_id=?',(id_,))
             self.store.db.execute('DELETE FROM memory_document_correction_terms WHERE correction_id=?',(id_,))
@@ -258,13 +285,15 @@ class MemoryDocuments:
 
     def invalidate(self,source_ids=(),phrases=(),retired_sources=()):
         """Remove all revisions of known derived copies when sources are corrected/forgotten."""
-        sources={str(ref).removeprefix('message:') for ref in source_ids}
+        import_refs = forget_import_items(self.store, source_ids=source_ids, phrases=phrases)
+        sources={str(ref).removeprefix('message:') for ref in source_ids} | import_refs
+        retired_sources = {*retired_sources, *import_refs}
         forgotten_terms = {_term_digest(term) for phrase in phrases if phrase for term in _claim_terms(phrase)}
         self.store.db.executemany('DELETE FROM memory_document_correction_terms WHERE term_digest=?',
                                   ((digest,) for digest in forgotten_terms))
         for ref in retired_sources:
             if ':' not in ref: ref='message:'+ref
-            if ref.split(':')[0] in ('message','memory','task','workflow','event'):
+            if ref.split(':')[0] in ('message','memory','task','workflow','event','import'):
                 self.store.db.execute('INSERT OR IGNORE INTO retired_document_sources VALUES(?)',(ref,))
                 self.store.db.execute('DELETE FROM memory_document_correction_terms WHERE source_ref=?',(ref,))
         affected=set()
