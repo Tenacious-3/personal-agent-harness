@@ -39,9 +39,15 @@ programs or host commands, import external credentials, automatically follow
 resource links, run MCP prompts or grant server sampling/elicitation access.
 Discovery supports at most 20 tools on a server, at most 10 saved servers, and
 reviewed schemas up to 8,000 bytes. Regular-expression schema keywords and
-external schema references are unsupported to keep validation local and bounded. Calls have a 20-second deadline and a 1 MiB
-wire-response limit. Returned text and structured content are bounded to 12,000
-characters. Embedded images/resources are omitted rather than fetched.
+external schema references are unsupported to keep validation local and bounded.
+Discovery and approved actions have a 20-second deadline. An owner-granted read
+has up to 10 seconds per attempt and a 25-second overall deadline. Transient
+failures during read setup can retry once, with a short backoff and a fresh
+connection and grant check. After the tool call has been sent, the app reports
+any failure and leaves a new attempt to the owner. HTTP and protocol failures
+report a credential-safe reason and recovery step. The wire response is limited
+to 1 MiB. Returned text and structured content are bounded to 12,000 characters.
+Embedded images/resources are omitted rather than fetched.
 
 ## Find previous results
 

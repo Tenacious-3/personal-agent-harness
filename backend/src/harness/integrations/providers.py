@@ -116,7 +116,19 @@ class ProviderRegistry:
                 if len(raw) > 1024 * 1024: raise ConnectorFailure('malformed', 'Provider response exceeds 1 MiB')
         try: value = json.loads(raw)
         except ValueError: raise ConnectorFailure('malformed', 'Provider returned invalid JSON') from None
-        if isinstance(value, dict) and value.get('ok') is False: raise ValueError('Provider rejected operation; check membership and scopes')
+        if service == 'Slack' and not isinstance(value, dict):
+            raise ConnectorFailure('malformed', 'Slack returned invalid data.')
+        if service == 'Slack' and value.get('ok') is False:
+            code = value.get('error')
+            if code in ('invalid_auth', 'not_authed', 'token_expired', 'token_revoked', 'account_inactive'):
+                raise ConnectorFailure('authorization', 'Slack authorization expired or was revoked. Reconnect the account.')
+            if code in ('missing_scope', 'not_in_channel', 'no_permission'):
+                raise ConnectorFailure('permission', 'Slack denied permission. Check scopes and channel access.')
+            if code in ('ratelimited', 'rate_limited'):
+                raise ConnectorFailure('throttled', 'Slack rate limited the request. Try again later.', response.headers.get('Retry-After'))
+            raise ConnectorFailure('rejected', 'Slack rejected the operation. Check the selected resource.')
+        if isinstance(value, dict) and value.get('ok') is False:
+            raise ConnectorFailure('rejected', 'Provider rejected the operation. Check the selected resource.')
         if token: value = json.loads(json.dumps(value).replace(token, '[redacted]'))
         return value
     async def _request(self, provider, method, path, record, *, retry_read=False, dispatch_write=False, **kwargs):
@@ -163,7 +175,7 @@ class ProviderRegistry:
         if provider not in CATALOG: raise ValueError('Unknown provider')
         async with self.lock:
             record = await asyncio.to_thread(self.vault.load, provider)
-            if not record: raise ValueError('Provider is not connected')
+            if not record: raise ConnectorFailure('authorization', 'Provider is not connected. Connect the account.')
             return record
     async def read(self, provider, action, args):
         if provider not in CATALOG or action not in CATALOG[provider]['reads']: raise ValueError('Unsupported provider read')

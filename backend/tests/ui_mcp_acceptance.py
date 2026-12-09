@@ -22,11 +22,17 @@ class OfflineMCP:
         self.calls = []
         self.save_description = "Create a synthetic note."
         self.lose_write_response = False
+        self.throttle_discovery = False
 
     async def initialize(self):
         return None
 
     async def list_tools(self, *args, **kwargs):
+        if self.throttle_discovery:
+            self.throttle_discovery = False
+            request = httpx.Request('POST', SERVER_URL, headers={'Authorization': f'Bearer {SECRET}'})
+            response = httpx.Response(429, text=SECRET, headers={'Retry-After': '1'}, request=request)
+            raise httpx.HTTPStatusError(SECRET, request=request, response=response)
         return ListToolsResult(tools=[
             Tool(name="lookup_note", description="Look up a synthetic note.", inputSchema={"type": "object", "properties": {"query": {"type": "string"}}}),
             Tool(name="save_note", description=self.save_description, inputSchema={"type": "object", "properties": {"text": {"type": "string"}}}),
@@ -94,7 +100,14 @@ class MCPUIAcceptance(unittest.TestCase):
                             expect(server).to_be_visible()
                             expect(page.get_by_label("MCP bearer token (optional)", exact=True)).to_have_value("")
                             self.assertNotIn(SECRET, api.get("/api/mcp").text)
-                            page.get_by_role("button", name="Discover MCP tools", exact=True).click()
+                            session.throttle_discovery = True
+                            discover = page.get_by_role("button", name="Discover MCP tools", exact=True)
+                            discover.click()
+                            expect(server.get_by_text("MCP rate limited the request", exact=False)).to_be_visible()
+                            self.assertNotIn(SECRET, page.locator("body").inner_text())
+                            self.assertEqual(len(failures), 1)
+                            self.assertEqual(failures.pop()[0], 429)
+                            discover.click()
                             expect(page.get_by_label("Access for lookup_note", exact=True)).to_have_value("disabled")
                             expect(page.get_by_label("Access for save_note", exact=True)).to_have_value("disabled")
                             self.assertEqual(session.calls, [])

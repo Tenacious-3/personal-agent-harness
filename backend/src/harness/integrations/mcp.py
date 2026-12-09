@@ -22,14 +22,33 @@ import httpx
 from jsonschema import Draft202012Validator
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import McpError
+from mcp.types import CONNECTION_CLOSED, PARSE_ERROR
+from pydantic import ValidationError
 
 from harness.integrations.browser import validate_browser_url, is_public_browser_address
 from harness.integrations.credentials import CredentialCipher
 from harness.core.utils import ActionPreflightError, record_action_dispatch, safe_error
-from harness.integrations.failures import ConnectorFailure, transport_failure
+from harness.integrations.failures import ConnectorFailure, request_connector, transport_failure
 
 MAX_RESPONSE = 1024 * 1024
 TIMEOUT = 20
+READ_ATTEMPT_TIMEOUT = 10
+
+
+def _mcp_failure(error):
+    if isinstance(error, BaseExceptionGroup):
+        failures = [_mcp_failure(nested) for nested in error.exceptions]
+        return next((failure for failure in failures if failure and failure.category != 'network'),
+                    next((failure for failure in failures if failure), None))
+    if isinstance(error, (ValidationError, json.JSONDecodeError)):
+        return ConnectorFailure('malformed', 'MCP returned invalid protocol data.')
+    if isinstance(error, McpError):
+        if error.error.code == PARSE_ERROR:
+            return ConnectorFailure('malformed', 'MCP returned invalid protocol data.')
+        if error.error.code in (CONNECTION_CLOSED, 408):
+            return ConnectorFailure('network', 'MCP lost the connection or timed out. Check connectivity and try again.')
+    return transport_failure('MCP', error)
 
 
 def _json(value):
@@ -67,11 +86,17 @@ def _descriptor(tool, secret=''):
 
 
 class _LimitedStream(httpx.AsyncByteStream):
-    def __init__(self, stream): self.stream, self.size = stream, 0
+    def __init__(self, stream, on_failure=None):
+        self.stream, self.size = stream, 0
+        self.on_failure = on_failure
     async def __aiter__(self):
         async for chunk in self.stream:
             self.size += len(chunk)
-            if self.size > MAX_RESPONSE: raise ValueError('MCP response exceeds 1 MiB')
+            if self.size > MAX_RESPONSE:
+                failure = ConnectorFailure('malformed', 'MCP response exceeds 1 MiB')
+                if self.on_failure:
+                    self.on_failure(failure)
+                raise failure
             yield chunk
     async def aclose(self): await self.stream.aclose()
 
@@ -89,6 +114,10 @@ class _PinnedTransport(httpx.AsyncBaseTransport):
     def __init__(self, endpoint, address):
         self.endpoint, self.address = httpx.URL(endpoint), address
         self.inner = httpx.AsyncHTTPTransport(retries=0, trust_env=False)
+        self.failure = None
+
+    def _record_failure(self, failure):
+        self.failure = failure
 
     async def handle_async_request(self, request):
         if request.url != self.endpoint:
@@ -103,12 +132,13 @@ class _PinnedTransport(httpx.AsyncBaseTransport):
         encoding = response.headers.get('content-encoding', 'identity').lower()
         if encoding not in ('identity', ''):
             await response.aclose()
-            raise ValueError('Compressed MCP responses are unsupported')
+            raise ConnectorFailure('malformed', 'Compressed MCP responses are unsupported')
         length = response.headers.get('content-length')
         if length and (not length.isdigit() or int(length) > MAX_RESPONSE):
             await response.aclose()
-            raise ValueError('MCP response exceeds 1 MiB')
-        response.stream = _LimitedStream(response.stream)
+            raise ConnectorFailure('malformed', 'MCP response exceeds 1 MiB')
+        on_failure = self._record_failure if request.method == 'POST' else None
+        response.stream = _LimitedStream(response.stream, on_failure)
         return response
 
     async def aclose(self): await self.inner.aclose()
@@ -179,19 +209,30 @@ class MCPRegistry:
         try:
             rows = await asyncio.wait_for(asyncio.to_thread(socket.getaddrinfo, host, None, 0, socket.SOCK_STREAM), 5)
             addresses = [r[4][0] for r in rows]
-        except Exception: raise ValueError('Cannot verify MCP endpoint public address') from None
+        except (OSError, TimeoutError):
+            raise ConnectorFailure('network', 'Cannot resolve the MCP endpoint. Check connectivity and try again.') from None
         if not addresses or any(not is_public_browser_address(a) for a in addresses):
             raise ValueError('MCP endpoint resolves to a private or reserved address')
         return addresses[0]
 
     @asynccontextmanager
-    async def _session(self, connection):
+    async def _session(self, connection, *, timeout=None):
+        timeout = TIMEOUT if timeout is None else timeout
+        reported_failure = None
+        transport = None
+
+        async def handle_message(message):
+            nonlocal reported_failure
+            if isinstance(message, Exception) and (failure := _mcp_failure(message)):
+                reported_failure = failure
+                raise failure from None
+
         redactor = _SecretFilter(connection['token'])
         loggers = [logger for name, logger in logging.Logger.manager.loggerDict.items()
                    if isinstance(logger, logging.Logger) and name.startswith(('mcp.', 'httpx', 'httpcore'))]
         for logger in loggers: logger.addFilter(redactor)
         try:
-            async with asyncio.timeout(TIMEOUT):
+            async with asyncio.timeout(timeout):
                 if self.session_factory:
                     async with self.session_factory(connection) as session:
                         await session.initialize()
@@ -199,17 +240,20 @@ class MCPRegistry:
                 else:
                     address = await self._address(connection['url'])
                     headers = {'Authorization': 'Bearer ' + connection['token']} if connection['token'] else {}
+                    transport = _PinnedTransport(connection['url'], address)
                     async with httpx.AsyncClient(headers={**headers, 'Accept-Encoding': 'identity'},
-                            timeout=httpx.Timeout(TIMEOUT), trust_env=False, follow_redirects=False,
-                            transport=_PinnedTransport(connection['url'], address)) as client:
+                            timeout=httpx.Timeout(timeout), trust_env=False, follow_redirects=False,
+                            transport=transport) as client:
                         async with streamable_http_client(connection['url'], http_client=client) as (reader, writer, _):
-                            async with ClientSession(reader, writer, read_timeout_seconds=timedelta(seconds=TIMEOUT)) as session:
+                            async with ClientSession(reader, writer, read_timeout_seconds=timedelta(seconds=timeout),
+                                                     message_handler=handle_message) as session:
                                 await session.initialize()
                                 yield session
         except Exception as error:
-            failure = transport_failure('MCP', error)
+            failure = reported_failure or (transport.failure if transport else None) or _mcp_failure(error)
             if failure:
-                raise ConnectorFailure(failure.category, f'MCP operation failed. {failure}') from None
+                raise ConnectorFailure(failure.category, f'MCP operation failed. {failure}', failure.retry_after,
+                                       retryable=failure.retryable) from None
             raise ConnectorFailure('rejected', 'MCP operation failed; verify endpoint, authorization and tool availability') from None
         finally:
             for logger in loggers: logger.removeFilter(redactor)
@@ -272,8 +316,9 @@ class MCPRegistry:
         async with self.lock:
             return self._bound(self._load(payload['id']), payload['tool'], payload['arguments'], 'approval')
 
-    async def _call(self, connection, bound, *, dispatch_write=False):
-        async with self._session(connection) as session:
+    async def _call(self, connection, bound, *, dispatch_write=False, before_read_call=None):
+        timeout = min(TIMEOUT, READ_ATTEMPT_TIMEOUT) if before_read_call else TIMEOUT
+        async with self._session(connection, timeout=timeout) as session:
             listed = await session.list_tools()
             if len(listed.tools) > 20 or listed.nextCursor: raise ValueError('MCP tool catalogue changed; reconnect')
             current = next((_descriptor(t, connection['token']) for t in listed.tools if t.name == bound['tool']), None)
@@ -281,6 +326,8 @@ class MCPRegistry:
                 raise ValueError('MCP tool schema changed; reconnect and review grants')
             if dispatch_write:
                 record_action_dispatch()
+            elif before_read_call:
+                before_read_call()
             result = await session.call_tool(bound['tool'], bound['arguments'])
             if result.isError: raise ValueError('MCP tool reported failure')
             text = '\n'.join(block.text for block in result.content if getattr(block, 'type', None) == 'text')
@@ -288,16 +335,37 @@ class MCPRegistry:
                 text += '\nSTRUCTURED RESULT\n' + _json(result.structuredContent)
             if connection['token']: text = text.replace(connection['token'], '[redacted]')
             if len(_json(result.model_dump(mode='json', by_alias=True, exclude_none=True)).encode()) > MAX_RESPONSE:
-                raise ValueError('MCP result exceeds 1 MiB')
+                raise ConnectorFailure('malformed', 'MCP result exceeds 1 MiB')
         return {k: bound[k] for k in ('id', 'connectionId', 'tool', 'fingerprint')} | {
             'text': text[:12000], 'truncated': len(text) > 12000,
             'omittedContentBlocks': sum(getattr(b, 'type', None) != 'text' for b in result.content)}
 
     async def call_read(self, identifier, tool, arguments):
-        async with self.lock:
-            connection = self._load(identifier)
-            bound = self._bound(connection, tool, arguments, 'read')
-            return await self._call(connection, bound)
+        previous_binding = None
+
+        async def request():
+            nonlocal previous_binding
+            invoked = False
+
+            def before_call():
+                nonlocal invoked
+                invoked = True
+
+            try:
+                async with self.lock:
+                    connection = self._load(identifier)
+                    if previous_binding and previous_binding['connectionId'] != connection['connectionId']:
+                        raise ConnectorFailure('authorization', 'MCP connection or grant changed. Repeat the operation.')
+                    bound = self._bound(connection, tool, arguments, 'read')
+                    previous_binding = bound
+                    return await self._call(connection, bound, before_read_call=before_call)
+            except ConnectorFailure as error:
+                if invoked and error.category in ('network', 'throttled', 'unavailable'):
+                    raise ConnectorFailure(error.category, 'MCP operation failed after invoking the tool. Verify the outcome before requesting another call.',
+                                           retryable=False) from None
+                raise
+
+        return await request_connector('MCP', request, retry_read=True)
 
     async def execute_write(self, payload):
         if not isinstance(payload, dict) or set(payload) != {'id', 'connectionId', 'tool', 'fingerprint', 'arguments'}:

@@ -208,10 +208,16 @@ class GoogleConnector:
         return {"url": "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params), "state": state}
 
     async def _token_request(self, data: dict[str, str]) -> dict[str, Any]:
-        payload = await self._request_json("https://oauth2.googleapis.com/token", method="POST", data=data)
+        try:
+            payload = await self._request_json("https://oauth2.googleapis.com/token", method="POST", data=data)
+        except ConnectorFailure as error:
+            if error.status_code == 400:
+                raise ConnectorFailure("authorization", "Google rejected the OAuth grant. Reconnect the account.", retryable=False) from None
+            error.retryable = False
+            raise
         if (not isinstance(payload.get("access_token"), str) or not 1 <= len(payload["access_token"]) <= 8192
                 or any(ord(c) < 33 or ord(c) == 127 for c in payload["access_token"])):
-            raise RuntimeError("Google returned no access token")
+            raise ConnectorFailure("malformed", "Google returned no valid access token.")
         return payload
 
     async def complete_auth(self, code: str, state: str) -> dict[str, bool]:
@@ -241,13 +247,13 @@ class GoogleConnector:
     async def _access(self, required_scope=None) -> str:
         tokens = await self._load()
         if not tokens:
-            raise RuntimeError("Google is not connected")
+            raise ConnectorFailure("authorization", "Google is not connected. Connect the account.")
         if required_scope and required_scope not in self._scopes(tokens):
-            raise RuntimeError("Google permission is missing; reconnect Google to grant the required scope")
+            raise ConnectorFailure("permission", "Google permission is missing; reconnect Google to grant the required scope.")
         if float(tokens.get("expires_at", 0)) > time.time() * 1000 + 60_000:
             return tokens["access_token"]
         if not tokens.get("refresh_token"):
-            raise RuntimeError("Google authorization expired; reconnect the account")
+            raise ConnectorFailure("authorization", "Google authorization expired; reconnect the account.")
         async with self._refresh_lock:
             current = await self._load() or tokens
             if float(current.get("expires_at", 0)) > time.time() * 1000 + 60_000:
@@ -260,7 +266,7 @@ class GoogleConnector:
                          "expires_at": self._expiry(data)}
             await self._save(refreshed)
             if required_scope and required_scope not in self._scopes(refreshed):
-                raise RuntimeError("Google permission was revoked; reconnect Google")
+                raise ConnectorFailure("permission", "Google permission was revoked; reconnect Google to grant the required scope.")
             return refreshed["access_token"]
 
     async def _request_json(self, url, *, method="GET", headers=None, data=None, json_body=None):
@@ -293,7 +299,7 @@ class GoogleConnector:
             async with self._connection_lock:
                 try:
                     if generation != self._generation:
-                        raise ValueError('Google account changed; repeat the operation')
+                        raise ConnectorFailure('authorization', 'Google account changed. Repeat the operation.')
                     record = await self._load()
                     if binding is not None and binding != self._binding(record, required_scope):
                         raise ValueError("Google account changed; create a new approval")

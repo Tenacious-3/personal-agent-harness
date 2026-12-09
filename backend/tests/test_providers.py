@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 from harness.core.config import Config
+from harness.integrations.failures import ConnectorFailure
 from harness.integrations.providers import ProviderRegistry, CredentialVault
 from tests.offline_loop import OfflineAsyncCase
 
@@ -63,6 +64,42 @@ class ProviderTests(OfflineAsyncCase):
             with self.assertRaisesRegex(ValueError,'401'):await self.registry.connect_token('slack','different-synthetic-token')
         finally:await failed.aclose();self.registry.client=self.client
         self.assertEqual(self.registry.vault.load('slack')['connectionId'],connection)
+    async def test_slack_payload_failures_are_typed_and_only_reads_retry(self):
+        await self.registry.connect_token('slack', TOKEN)
+        payload = await self.registry.bind_write('slack.send', {'channel': 'C123456', 'text': 'Review this fixture'})
+        paths = []
+        results = iter((
+            {'ok': False, 'error': 'token_revoked'},
+            {'ok': False, 'error': 'missing_scope'},
+            {'ok': False, 'error': 'ratelimited'},
+            {'ok': True, 'channels': []},
+            {'ok': False, 'error': 'ratelimited'},
+            ['unexpected'],
+        ))
+
+        async def handler(request):
+            paths.append(request.url.path)
+            return httpx.Response(200, json=next(results), headers={'Retry-After': '0'})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            self.registry.client = client
+            try:
+                for category in ('authorization', 'permission'):
+                    with self.assertRaises(ConnectorFailure) as error:
+                        await self.registry.read('slack', 'channels', {})
+                    self.assertEqual(error.exception.category, category)
+                    self.assertNotIn(TOKEN, str(error.exception))
+                self.assertEqual(await self.registry.read('slack', 'channels', {}), {'channels': []})
+                with self.assertRaises(ConnectorFailure) as write:
+                    await self.registry.execute_write('slack.send', payload, 'fixture-id')
+                self.assertEqual(write.exception.category, 'throttled')
+                with self.assertRaises(ConnectorFailure) as invalid:
+                    await self.registry.read('slack', 'channels', {})
+                self.assertEqual(invalid.exception.category, 'malformed')
+            finally:
+                self.registry.client = self.client
+        self.assertEqual(paths, ['/api/conversations.list'] * 4 + ['/api/chat.postMessage', '/api/conversations.list'])
+
     async def test_read_is_bounded_and_no_generic_url_or_write_tool_exists(self):
         await self.registry.connect_token('slack',TOKEN)
         result=await self.registry.read('slack','history',dict(channel='C123456'))

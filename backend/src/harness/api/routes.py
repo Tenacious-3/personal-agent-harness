@@ -265,7 +265,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
         return JSONResponse({'error': 'Not found'}, 404)
     except ConnectorFailure as error:
         status = {'throttled': 429, 'unavailable': 503, 'network': 502, 'malformed': 502}.get(error.category, 400)
-        return JSONResponse({'error': str(error), 'category': error.category}, status)
+        return JSONResponse(error.public(), status)
     except Exception as error:
         message = safe_error(error)
         status = 409 if re.search(r'revision conflict|already|expired|changed|pending|digest mismatch', message, re.I) else 404 if re.search(r'not found', message, re.I) else 429 if 'budget' in message.lower() else 400

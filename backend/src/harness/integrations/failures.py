@@ -7,11 +7,19 @@ import random
 import httpx
 
 
+READ_DEADLINE = 25
+
+
 class ConnectorFailure(ValueError):
-    def __init__(self, category, message, retry_after=None):
+    def __init__(self, category, message, retry_after=None, *, status_code=None, retryable=True):
         super().__init__(message)
         self.category = category
         self.retry_after = retry_after
+        self.status_code = status_code
+        self.retryable = retryable
+
+    def public(self):
+        return {'error': str(self), 'category': self.category}
 
 
 def response_failure(service, response):
@@ -24,10 +32,12 @@ def response_failure(service, response):
         return ConnectorFailure('throttled', f'{service} rate limited the request (429). Try again later.', response.headers.get('Retry-After'))
     if 500 <= status <= 599:
         return ConnectorFailure('unavailable', f'{service} is temporarily unavailable ({status}). Try again later.', response.headers.get('Retry-After'))
-    return ConnectorFailure('rejected', f'{service} rejected the request ({status}). Check the selected operation and resource.')
+    return ConnectorFailure('rejected', f'{service} rejected the request ({status}). Check the selected operation and resource.', status_code=status)
 
 
 def transport_failure(service, error):
+    if isinstance(error, ConnectorFailure):
+        return error
     if isinstance(error, BaseExceptionGroup):
         for nested in error.exceptions:
             failure = transport_failure(service, nested)
@@ -43,7 +53,7 @@ def transport_failure(service, error):
 
 
 def _delay(value):
-    if value:
+    if value and len(value) <= 128:
         try:
             return max(0, int(value))
         except ValueError:
@@ -60,18 +70,18 @@ async def request_connector(service, operation, *, retry_read=False):
             return await operation()
         except Exception as error:
             failure = transport_failure(service, error)
-            if not failure:
+            if not failure or failure is error:
                 raise
             raise failure from None
 
     if not retry_read:
         return await attempt()
     try:
-        async with asyncio.timeout(25):
+        async with asyncio.timeout(READ_DEADLINE):
             try:
                 return await attempt()
             except ConnectorFailure as error:
-                if error.category not in ('network', 'throttled', 'unavailable'):
+                if not error.retryable or error.category not in ('network', 'throttled', 'unavailable'):
                     raise
                 delay = _delay(error.retry_after)
                 if delay > 2:

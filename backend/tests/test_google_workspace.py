@@ -249,6 +249,30 @@ class GoogleWorkspaceTests(OfflineAsyncCase):
             finally: self.google._client = old
         self.assertEqual(len(requests), 2)
 
+    async def test_read_does_not_retry_failed_token_exchange(self):
+        tokens = await self.google._load()
+        await self.google._save({**tokens, 'expires_at': 0})
+        requests = []
+        responses = iter((503, 400))
+
+        async def handler(request):
+            requests.append((request.method, request.url.host))
+            return httpx.Response(next(responses), json={'error': 'invalid_grant', 'error_description': 'synthetic-access'},
+                                  headers={'Retry-After': '0'})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            old = self.google._client
+            self.google._client = client
+            try:
+                for category in ('unavailable', 'authorization'):
+                    with self.assertRaises(ConnectorFailure) as error:
+                        await self.google.list_mail()
+                    self.assertEqual(error.exception.category, category)
+                    self.assertNotIn('synthetic-access', str(error.exception))
+            finally:
+                self.google._client = old
+        self.assertEqual(requests, [('POST', 'oauth2.googleapis.com')] * 2)
+
     async def test_reads_retry_throttle_and_outage_but_writes_never_retry(self):
         requests = []
         outcomes = iter((429, 200, 503, 200, 401, 403, 429))
