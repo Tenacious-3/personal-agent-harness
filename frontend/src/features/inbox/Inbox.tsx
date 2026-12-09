@@ -109,6 +109,13 @@ export function Inbox({
                   ? <Button label="View workflow" variant="ghost" onClick={() => navigate("Workflows", txt(item.workflowId))} />
                   : Boolean(item.taskId) &&
                     <Button label="View task" variant="ghost" onClick={() => navigate("Tasks", txt(item.taskId))} />}
+                {Boolean(item.dreamDocumentId) && (
+                  <Button
+                    label="Open nightly dream"
+                    variant="ghost"
+                    onClick={() => navigate("History", txt(item.dreamDocumentId), "document")}
+                  />
+                )}
               </div>
             </div>
             {!item.readAt && !item.read && (

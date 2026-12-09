@@ -40,7 +40,7 @@ function DocumentEditor({ api, documentId, navigate, action }: {
           <details><summary>View current saved document</summary><p>{txt(selected.path)}</p><pre>{txt(selected.content)}</pre></details>
           <Button label="Keep draft against current revision" isDisabled={action.busy} onClick={()=>versionDraft.write(version)}/>
         </div>}
-        <TextInput label="Memory document path" value={path} onChange={value=>edit(pathDraft,value)} isDisabled={action.busy}/>
+        <TextInput label="Memory document path" value={path} onChange={value=>edit(pathDraft,value)} isDisabled={action.busy||txt(selected.path).startsWith("memory/dreams/")}/>
         <Area label="Memory document content" value={content} onChange={value=>edit(contentDraft,value)} rows={10} disabled={action.busy}/>
         <div className="record-meta"><Status value={selected.provenance}/><span>Revision {txt(selected.revision)}</span></div>
         <details><summary>Retained source references</summary><ul>{(selected.sourceIds as string[]||[]).map(reference=>{

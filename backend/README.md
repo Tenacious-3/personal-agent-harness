@@ -60,3 +60,28 @@ agent reads, recall results, and projected files until the owner reviews it.
 Searching for superseded terms surfaces the current owner correction before
 historical excerpts. Detection uses source references and term fingerprints.
 Contradictions expressed without matching terms still need manual review.
+
+
+## Nightly dreams
+
+Open **Schedules** and find **Nightly dreams** to see the effective timezone
+and next run, disable the schedule, or enter an IANA timezone. Select
+**Use browser timezone** to use the device setting. A manual override persists
+until you change it. The app uses the workspace default until you choose a
+timezone and does not request location access.
+
+The local runtime starts a reflection at 3:00 a.m. on the effective local
+date. If the time repeats, it uses the first occurrence. If a clock change
+skips 3:00 a.m., it uses the next valid minute on that date. A skipped
+calendar date has no run. The runtime cannot run while stopped or asleep.
+On restart it catches up on the latest missed occurrence. Timezone changes
+move future work and preserve the date identity of an existing occurrence.
+
+Completed reflections are sourced records visible in **Memory** and
+**History**. Inbox links to them, and the readable projection lives at
+`memory/dreams/YYYY-MM-DD.md`. SQLite commits the document, receipt and task
+completion together. The runtime repairs a pending file projection at startup.
+Reflections use the normal model budget and can read only supplied evidence.
+Proposals stay unverified and require a separate owner action to be used.
+Failures appear in **Tasks** and **Inbox**. An interrupted run can resume after
+restart. Failures can be retried from Tasks up to three attempts per date.

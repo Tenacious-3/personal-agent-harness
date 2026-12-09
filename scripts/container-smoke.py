@@ -121,6 +121,11 @@ def main():
         assert document['revision']==1 and document['provenance']=='user_reviewed'
         assert 'Synthetic sourced container document' in request('/api/files/read?path=memory/agent/container/state.md')['content']
         assert any(item['id']==document_id for item in request('/api/recall/search',{'query':'Synthetic sourced container document'})['results'])
+        dreams = [item for item in request('/api/notifications')['notifications'] if item['title'] == 'Nightly dream ready']
+        assert len(dreams) == 1
+        dream = request(f"/api/memory-documents/{dreams[0]['dreamDocumentId']}")
+        assert dream['path'] == 'memory/dreams/2026-03-08.md' and dream['sourceIds']
+        assert 'Synthetic dated container reflection' in request('/api/files/read?path=memory/dreams/2026-03-08.md')['content']
         approval = next(item for item in request("/api/approvals")["approvals"] if item["id"] == approval_id)
         assert approval["status"] == "completed"
         schedule = next(item for item in request("/api/schedules")["schedules"] if item["id"] == schedule_id)
@@ -142,6 +147,10 @@ def main():
         start()
         request("/api/status", authenticated=False, expected=401)
         request("/health", authenticated=False, host="evil.example:8787", expected=400)
+        deadline = time.monotonic() + 15
+        while request('/api/tasks/nightly-dream-2026-03-08')['status'] != 'completed':
+            if time.monotonic() > deadline: raise AssertionError('Synthetic nightly dream did not finish')
+            time.sleep(.1)
         chat = request("/api/chat", {"message": "Synthetic container chat"})
         assert chat["message"] == "Synthetic container acceptance result"
         memory = request("/api/memories", {"text": "Synthetic container memory"}, expected=201)

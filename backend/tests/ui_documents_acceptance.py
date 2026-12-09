@@ -1,8 +1,11 @@
 """Document tools -> real SQLite/files -> Chromium review -> persistent restart."""
 import json
+from datetime import datetime, timezone
+import re
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import httpx
 from playwright.sync_api import expect,sync_playwright
@@ -13,6 +16,85 @@ from tests.ui_acceptance import ROOT,TOKEN,serve
 
 
 class DocumentUIAcceptance(unittest.TestCase):
+    def test_nightly_dream_browser_settings_and_dated_document(self):
+        clock = [int(datetime(2026, 3, 8, 6, 58, tzinfo=timezone.utc).timestamp() * 1000)]
+        calls = []
+
+        async def runner(config, prompt, context, caps):
+            self.assertTrue(caps.read_only)
+            self.assertIsNone(caps.operate)
+            self.assertFalse(caps.web_search)
+            calls.append(context)
+            caps.on_usage(5, 5)
+            return json.dumps(dict(facts='The retained conversation records a release checklist.',
+                inferences='The checklist could be reused.', lessons='Retain durable work.',
+                followUp='Review the draft in Memory.'))
+
+        def factory(config, store):
+            if not store.list_messages():
+                store.add_message('user', 'Planned a release checklist.')
+            return Runtime(config, store=store, runner=runner)
+
+        with tempfile.TemporaryDirectory(prefix='harness-nightly-dream-ui-') as folder:
+            root = Path(folder)
+            config = Config(root=root, data_dir=root / '.assistant', port=0, token=TOKEN,
+                            api_key='ci-test-only', encryption_secret=TOKEN,
+                            frontend_dir=ROOT / 'frontend/dist', browser_channel='chromium',
+                            run_token_reservation=100, daily_token_limit=100000)
+            with (sync_playwright() as playwright,
+                  patch('harness.application.runtime.now_ms', side_effect=lambda: clock[0]),
+                  patch('harness.scheduling.nightly_dreams.now_ms', side_effect=lambda: clock[0])):
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page(viewport={'width': 1440, 'height': 1000},
+                                            timezone_id='Asia/Tokyo', locale='en-US')
+
+                    def connect(origin):
+                        page.goto(origin + '/#/schedules')
+                        page.get_by_label('Workspace access token', exact=True).fill(TOKEN)
+                        page.get_by_role('button', name='Connect workspace', exact=True).click()
+
+                    with serve(config, factory) as origin:
+                        connect(origin)
+                        expect(page.get_by_text('Timezone: America/Toronto (Workspace default).', exact=True)).to_be_visible()
+                        page.get_by_role('button', name='Use browser timezone').click()
+                        expect(page.get_by_text('Timezone: Asia/Tokyo (Browser setting).', exact=True)).to_be_visible(timeout=10000)
+                        page.get_by_label('Nightly dream IANA timezone').fill('America/Toronto')
+                        page.get_by_role('button', name='Save nightly dream timezone').click()
+                        expect(page.get_by_text('Timezone: America/Toronto (Manual override).', exact=True)).to_be_visible()
+                        expect(page.get_by_text('Next dream:', exact=False)).to_contain_text('3:00 AM')
+                        page.get_by_role('button', name='Disable nightly dreams').click()
+                        expect(page.get_by_text('Nightly dreams are off.', exact=True)).to_be_visible()
+                        page.get_by_role('button', name='Enable nightly dreams').click()
+                        expect(page.get_by_text('Next dream:', exact=False)).to_contain_text('3:00 AM')
+                        clock[0] += 120000
+                        page.get_by_role('button', name='More tools', exact=True).click()
+                        page.get_by_role('button', name='Inbox', exact=True).click()
+                        expect(page.get_by_text('Nightly dream ready', exact=True)).to_have_count(1, timeout=10000)
+                        page.get_by_role('button', name='Open nightly dream', exact=True).click()
+                        expect(page.get_by_role('heading', name='memory/dreams/2026-03-08.md')).to_be_visible()
+                        expect(page.get_by_text('The retained conversation records a release checklist.', exact=False)).to_be_visible()
+                        page.get_by_role('button', name='Memory', exact=True).click()
+                        page.get_by_role('button', name='Open document memory/dreams/2026-03-08.md').click()
+                        expect(page.get_by_label('Memory document content')).to_have_value(re.compile('Proposed follow-up'))
+                        expect(page.get_by_label('Memory document path')).to_be_disabled()
+                    self.assertTrue((root / '.assistant/workspace/memory/dreams/2026-03-08.md').is_file())
+                    config.port = 0
+                    with serve(config, factory) as restarted:
+                        connect(restarted)
+                        expect(page.get_by_text('Timezone: America/Toronto (Manual override).', exact=True)).to_be_visible()
+                        page.get_by_role('button', name='More tools', exact=True).click()
+                        page.get_by_role('button', name='Inbox', exact=True).click()
+                        expect(page.get_by_text('Nightly dream ready', exact=True)).to_have_count(1)
+                        page.get_by_role('article').filter(has_text='Nightly dream ready').get_by_role('button', name='Inspect receipt').click()
+                        page.reload()
+                        page.get_by_role('button', name='Open nightly dream', exact=True).click()
+                        expect(page.get_by_role('heading', name='memory/dreams/2026-03-08.md')).to_be_visible()
+                    self.assertEqual(len(calls), 1)
+                    self.assertIn('Planned a release checklist', calls[0])
+                finally:
+                    browser.close()
+
     def test_agent_documents_owner_review_and_restart(self):
         original_refs = []
 

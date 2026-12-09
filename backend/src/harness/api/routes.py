@@ -3,13 +3,13 @@ import asyncio
 import base64
 import json
 import re
-from zoneinfo import ZoneInfo
 
 from starlette.responses import JSONResponse, Response
 
 from harness.core.utils import text, dump, safe_error
 from harness.application.readiness import check as check_readiness
 from harness.integrations.failures import ConnectorFailure
+from harness.scheduling.nightly_dreams import SCHEDULE_ID as DREAM_SCHEDULE_ID
 
 
 async def dispatch(runtime, method, path, body=None, query=None):
@@ -74,12 +74,14 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if re.fullmatch(r'/notifications/[^/]+', route):
                 receipt = runtime.store.get_notification(id_)
                 if not receipt: raise ValueError('Inbox receipt not found')
-                return JSONResponse(receipt)
+                return JSONResponse(runtime.nightly_dreams.notification(receipt))
             if re.fullmatch(r'/events/[^/]+', route):
                 event = runtime.store.get_event(id_)
                 if not event: raise ValueError('Activity event not found')
                 return JSONResponse(event)
-            for name, getter in [('goals', runtime.store.list_goals), ('schedules', runtime.store.list_schedules), ('notifications', runtime.store.list_notifications), ('events', runtime.store.list_events)]:
+            if route == '/notifications':
+                return JSONResponse({'notifications': runtime.nightly_dreams.notifications()})
+            for name, getter in [('goals', runtime.store.list_goals), ('schedules', runtime.store.list_schedules), ('events', runtime.store.list_events)]:
                 if route == '/' + name: return JSONResponse({name: getter()})
             if route == '/connections': return JSONResponse({'google': await runtime.google.status(), 'providers':await runtime.providers.status()})
             if route == '/google/sheets': return JSONResponse(await runtime.sheets.list())
@@ -97,12 +99,12 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 path_ = query.get('path', ''); runtime.check_memory_file(path_); file = await runtime.workspace.read(path_)
                 if route.endswith('download'): return Response(file['content'], media_type='application/octet-stream', headers={'Content-Disposition': 'attachment; filename="artifact.txt"'})
                 return JSONResponse(file)
-            if route == '/settings': return JSONResponse({'timezone': runtime.store.get_setting('timezone') or 'America/Toronto', 'nightlyDreamEnabled': runtime.store.get_setting('nightlyDreamEnabled') is not False})
+            if route == '/settings': return JSONResponse(runtime.nightly_dreams.settings())
         if method == 'POST':
             if route == '/readiness':
                 return JSONResponse(await check_readiness(runtime, body.get('check', 'local')))
             if route=='/memory-documents':
-                runtime.documents.check_workspace(runtime.workspace,body.get('path'))
+                runtime.documents.check_workspace(runtime.workspace,body.get('path'),nightly=bool(body.get('id')))
                 document=runtime.documents.save(body,owner=True,privacy_revision=body.get('privacyRevision'))
                 runtime.privacy_epoch+=1
                 await runtime.project_memory()
@@ -237,12 +239,7 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 runtime.repairs.create('correction','memory:'+id_,'User corrected a saved claim. Review related goals, summaries and derived advice; record evidence when repaired.')
                 await runtime.project_memory(); return JSONResponse(memory)
             if re.fullmatch(r'/goals/[^/]+', route): return JSONResponse(runtime.store.update_goal(id_, {k: body[k] for k in ('title', 'status', 'steps') if k in body}))
-            if route == '/settings':
-                if body.get('timezone'): ZoneInfo(body['timezone']); runtime.store.set_setting('timezone', body['timezone'])
-                if type(body.get('nightlyDreamEnabled')) is bool:
-                    runtime.store.set_setting('nightlyDreamEnabled', body['nightlyDreamEnabled'])
-                    if not body['nightlyDreamEnabled']: runtime.store.delete_schedule('nightly-dream')
-                return JSONResponse({'ok': True})
+            if route == '/settings': return JSONResponse(runtime.nightly_dreams.configure(body))
         if method == 'DELETE':
             if re.fullmatch(r'/memory-documents/[^/]+',route):
                 result=runtime.documents.remove(id_,body.get('expectedRevision',int(query.get('expectedRevision',-1)))); runtime.privacy_epoch+=1
@@ -258,8 +255,10 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if re.fullmatch(r'/connections/(slack|mastodon|shopify|homeassistant)',route): return JSONResponse(await runtime.providers.disconnect(id_))
             if re.fullmatch(r'/memories/[^/]+', route): return JSONResponse(await runtime.forget(id_))
             if re.fullmatch(r'/schedules/[^/]+', route):
-                runtime.store.delete_schedule(id_)
-                if id_ == 'nightly-dream': runtime.store.set_setting('nightlyDreamEnabled', False)
+                if id_ == DREAM_SCHEDULE_ID:
+                    runtime.nightly_dreams.configure({'nightlyDreamEnabled': False})
+                else:
+                    runtime.store.delete_schedule(id_)
                 return JSONResponse({'deleted': True})
             if route == '/connections/google': await runtime.google.disconnect(); return JSONResponse({'ok': True})
         return JSONResponse({'error': 'Not found'}, 404)
