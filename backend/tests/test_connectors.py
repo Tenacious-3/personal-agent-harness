@@ -124,7 +124,7 @@ class GoogleConnectorTests(OfflineAsyncCase):
         self.assertFalse((await c.status())["configured"])
         with self.assertRaisesRegex(RuntimeError, "Set GOOGLE_CLIENT_ID"):
             c.begin_auth()
-        with self.assertRaisesRegex(RuntimeError, "Google is not connected"):
+        with self.assertRaisesRegex(ValueError, "Google is not connected"):
             await c.list_mail()
 
     async def test_calendar_validates_offset_and_timezone(self):

@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
-from harness.core.utils import ActionPreflightError
+from harness.core.utils import ActionPreflightError, record_action_dispatch
 
 TIMEOUT = 20_000
 PROFILE_MARKER = ".personal-assistant-profile"
@@ -406,7 +406,7 @@ class BrowserService:
             data = await page.screenshot(type="png", full_page=False, timeout=TIMEOUT)
             return {"tabId": tab_id, "mimeType": "image/png", "base64": base64.b64encode(data).decode("ascii")}
 
-    async def click(self, tab_id: str, selector: str) -> dict[str, str]:
+    async def click(self, tab_id: str, selector: str, *, expected_url=None) -> dict[str, str]:
         async with self._lock:
             self._require_automatic()
             if self.visible:
@@ -415,14 +415,18 @@ class BrowserService:
                 raise ValueError("Invalid browser selector")
             page = self._page(tab_id)
             await assert_public_browser_url(page.url)
+            if expected_url is not None and page.url != expected_url:
+                raise ActionPreflightError('Browser page changed; create a new approval')
+            locator = page.locator(selector)
+            record_action_dispatch()
             self.mutations += 1
             try:
-                await page.locator(selector).click(timeout=TIMEOUT)
+                await locator.click(timeout=TIMEOUT)
             finally:
                 self.mutations -= 1
             return {"tabId": tab_id, "url": page.url, "title": await page.title()}
 
-    async def fill(self, tab_id: str, selector: str, value: str) -> dict[str, Any]:
+    async def fill(self, tab_id: str, selector: str, value: str, *, expected_url=None) -> dict[str, Any]:
         async with self._lock:
             self._require_automatic()
             if self.visible:
@@ -434,6 +438,9 @@ class BrowserService:
             field = page.locator(selector)
             if (await field.get_attribute("type") or "").lower() == "password":
                 raise ValueError("Enter passwords manually in the visible dedicated browser")
+            if expected_url is not None and page.url != expected_url:
+                raise ActionPreflightError('Browser page changed; create a new approval')
+            record_action_dispatch()
             self.mutations += 1
             try:
                 await field.fill(value, timeout=TIMEOUT)

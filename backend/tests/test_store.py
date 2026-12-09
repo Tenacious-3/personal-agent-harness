@@ -77,6 +77,34 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(recovered['requeued'], 1)
         self.assertEqual(self.store.get_task(task['id'])['status'], 'queued')
 
+    def test_recovery_distinguishes_undelivered_dispatched_and_legacy_claims(self):
+        task = self.store.create_task({'prompt': 'Resume after interrupted preflight'})
+        self.store.update_task(task['id'], {'status': 'running'})
+        self.store.update_task(task['id'], {'status': 'waiting_approval'})
+        approvals = {}
+        for stage in ('preflight', 'dispatched', 'legacy'):
+            approval = self.store.create_approval({'kind': 'skill.save', 'payload': {}, 'summary': stage,
+                                                   'taskId': task['id'] if stage == 'preflight' else None})
+            self.store.decide_approval(approval['id'], 'approved', approval['digest'])
+            claimed = self.store.claim_execution(approval['id'], preflight=stage != 'legacy')
+            if stage == 'dispatched':
+                self.store.record_action_dispatch(claimed)
+            approvals[stage] = approval['id']
+
+        self.store.close()
+        self.store = LocalStore(self.path)
+        recovered = self.store.recover_interrupted()
+        self.assertEqual(recovered['preflightRejected'], 1)
+        self.assertEqual(recovered['uncertain'], 2)
+        stopped = self.store.get_approval(approvals['preflight'])
+        self.assertEqual((stopped['status'], stopped['result']), ('failed', {'delivery': 'not_dispatched'}))
+        self.assertEqual(self.store.get_task(task['id'])['status'], 'queued')
+        for stage in ('dispatched', 'legacy'):
+            self.assertEqual(self.store.get_approval(approvals[stage])['status'], 'uncertain')
+        for approval_id in approvals.values():
+            with self.assertRaisesRegex(ValueError, 'already claimed'):
+                self.store.claim_execution(approval_id)
+
     def test_queued_iterator_spans_batches_while_tasks_leave_the_queue(self):
         with patch('harness.persistence.store._now', return_value=1000):
             tasks = [self.store.create_task({'prompt': f'Queued {index}'}) for index in range(205)]

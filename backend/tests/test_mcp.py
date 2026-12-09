@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
+from harness.integrations.failures import ConnectorFailure
 from harness.integrations.mcp import MCPRegistry, _LimitedStream, _PinnedTransport, MAX_RESPONSE
 from harness.persistence.store import LocalStore
 from tests.offline_loop import OfflineAsyncCase
@@ -154,6 +155,32 @@ class MCPTests(OfflineAsyncCase):
             with self.assertRaisesRegex(ValueError, 'MCP operation failed'):
                 await self.registry.call_read(self.id, 'lookup', {'key': 'one'})
 
+    async def test_read_preflight_retry_releases_lock_and_rechecks_grant(self):
+        await self.grant()
+        request = httpx.Request('POST', 'https://example.com/mcp')
+        response = httpx.Response(429, headers={'Retry-After': '1'}, request=request)
+        self.session.initialize.side_effect = [httpx.HTTPStatusError('Untrusted fixture', request=request, response=response)]
+        entered_backoff, resume = asyncio.Event(), asyncio.Event()
+
+        async def pause(delay):
+            self.assertFalse(self.registry.lock.locked())
+            self.assertEqual(delay, 1)
+            entered_backoff.set()
+            await resume.wait()
+
+        with patch('harness.integrations.failures.asyncio.sleep', side_effect=pause), patch(
+                'harness.integrations.failures.random.uniform', return_value=0):
+            reading = asyncio.create_task(self.registry.call_read(self.id, 'lookup', {'key': 'one'}))
+            try:
+                await asyncio.wait_for(entered_backoff.wait(), 2)
+                await self.registry.grant(self.id, {'grants': []})
+            finally:
+                resume.set()
+            with self.assertRaises(ConnectorFailure) as error:
+                await reading
+        self.assertEqual(error.exception.category, 'authorization')
+        self.session.call_tool.assert_not_awaited()
+
     async def test_sdk_logs_redact_literal_bearer_echo_and_exception_trace(self):
         await self.grant()
         async def logged(*args):
@@ -170,6 +197,7 @@ class MCPTests(OfflineAsyncCase):
         self.registry._address = AsyncMock(return_value='93.184.216.34')
         mode = 'normal'
         called = []
+        throttled_lists = []
         tool = self.tool.model_dump(mode='json', by_alias=True, exclude_none=True)
         class SSEBody(httpx.AsyncByteStream):
             async def __aiter__(self):
@@ -182,12 +210,19 @@ class MCPTests(OfflineAsyncCase):
             if method == 'notifications/initialized': return httpx.Response(202)
             if method == 'initialize':
                 result = {'protocolVersion': '2025-11-25', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'bounded-fixture', 'version': '1'}}
-            elif method == 'tools/list': result = {'tools': [tool]}
+            elif method == 'tools/list':
+                if mode == 'throttle':
+                    throttled_lists.append(method)
+                    if len(throttled_lists) == 1:
+                        return httpx.Response(429, headers={'Retry-After': '0'}, text='private-bearer-fixture')
+                result = {'tools': [tool]}
             elif method == 'tools/call':
                 called.append(mode)
-                if mode == 'redirect': return httpx.Response(307, headers={'location': 'https://example.com/redirected'})
-                if mode == 'compressed': return httpx.Response(200, headers={'content-type': 'text/event-stream', 'content-encoding': 'gzip'}, content=b'bad')
-                return httpx.Response(200, headers={'content-type': 'text/event-stream'}, stream=SSEBody())
+                if mode in ('good', 'throttle'): result = {'content': [{'type': 'text', 'text': 'Recovered fixture'}]}
+                elif mode == 'redirect': return httpx.Response(307, headers={'location': 'https://example.com/redirected'})
+                elif mode == 'compressed': return httpx.Response(200, headers={'content-type': 'text/event-stream', 'content-encoding': 'gzip'}, content=b'bad')
+                elif mode == 'bad_json': return httpx.Response(200, headers={'content-type': 'application/json'}, content=b'{invalid')
+                else: return httpx.Response(200, headers={'content-type': 'text/event-stream'}, stream=SSEBody())
             else: raise AssertionError(method)
             return httpx.Response(200, json={'jsonrpc': '2.0', 'id': payload['id'], 'result': result})
         def transport(endpoint, address):
@@ -196,12 +231,18 @@ class MCPTests(OfflineAsyncCase):
             return value
         with patch('harness.integrations.mcp._PinnedTransport', side_effect=transport):
             await self.grant()
-            for failure in ('oversize', 'redirect', 'compressed', 'hang'):
-                mode = failure
+            mode = 'throttle'
+            recovered = await self.registry.call_read(self.id, 'lookup', {'key': 'one'})
+            self.assertEqual(recovered['text'], 'Recovered fixture')
+            self.assertEqual(len(throttled_lists), 2)
+            self.assertEqual(called.count('throttle'), 1)
+            for mode, category in (('oversize', 'malformed'), ('redirect', 'rejected'), ('compressed', 'malformed'),
+                                   ('bad_json', 'malformed'), ('hang', 'network')):
                 with self.subTest(mode=mode), patch('harness.integrations.mcp.TIMEOUT', 2):
-                    with self.assertRaisesRegex(ValueError, 'MCP operation failed'):
+                    with self.assertRaisesRegex(ConnectorFailure, 'MCP operation failed') as error:
                         await self.registry.call_read(self.id, 'lookup', {'key': 'one'})
-                    self.assertIn(mode, called)
+                    self.assertEqual(error.exception.category, category)
+                    self.assertEqual(called.count(mode), 1)
 
 
 class MCPProtocolTests(OfflineAsyncCase):

@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from harness.integrations.browser import assert_public_browser_url
 from harness.integrations.credentials import CredentialCipher
-from harness.core.utils import ActionPreflightError, safe_error
+from harness.core.utils import ActionPreflightError, record_action_dispatch, safe_error
 from harness.integrations.failures import ConnectorFailure, request_connector, response_failure
 from harness.workspace.files import _retry_sharing_violation
 
@@ -116,10 +116,22 @@ class ProviderRegistry:
                 if len(raw) > 1024 * 1024: raise ConnectorFailure('malformed', 'Provider response exceeds 1 MiB')
         try: value = json.loads(raw)
         except ValueError: raise ConnectorFailure('malformed', 'Provider returned invalid JSON') from None
-        if isinstance(value, dict) and value.get('ok') is False: raise ValueError('Provider rejected operation; check membership and scopes')
+        if service == 'Slack' and not isinstance(value, dict):
+            raise ConnectorFailure('malformed', 'Slack returned invalid data.')
+        if service == 'Slack' and value.get('ok') is False:
+            code = value.get('error')
+            if code in ('invalid_auth', 'not_authed', 'token_expired', 'token_revoked', 'account_inactive'):
+                raise ConnectorFailure('authorization', 'Slack authorization expired or was revoked. Reconnect the account.')
+            if code in ('missing_scope', 'not_in_channel', 'no_permission'):
+                raise ConnectorFailure('permission', 'Slack denied permission. Check scopes and channel access.')
+            if code in ('ratelimited', 'rate_limited'):
+                raise ConnectorFailure('throttled', 'Slack rate limited the request. Try again later.', response.headers.get('Retry-After'))
+            raise ConnectorFailure('rejected', 'Slack rejected the operation. Check the selected resource.')
+        if isinstance(value, dict) and value.get('ok') is False:
+            raise ConnectorFailure('rejected', 'Provider rejected the operation. Check the selected resource.')
         if token: value = json.loads(json.dumps(value).replace(token, '[redacted]'))
         return value
-    async def _request(self, provider, method, path, record, *, retry_read=False, **kwargs):
+    async def _request(self, provider, method, path, record, *, retry_read=False, dispatch_write=False, **kwargs):
         base = self.base(provider)
         if record.get('origin') != base: raise ValueError('Provider origin changed; reconnect before using credentials')
         if provider == 'mastodon': await self.validate_url(base)
@@ -127,8 +139,10 @@ class ProviderRegistry:
         token = record['access_token']
         if provider == 'shopify': headers['X-Shopify-Storefront-Access-Token'] = token; token = None
         async def request():
-            if retry_read and (await self._record(provider))['connectionId'] != record['connectionId']:
+            if (retry_read or dispatch_write) and (await self._record(provider))['connectionId'] != record['connectionId']:
                 raise ConnectorFailure('authorization', 'Provider connection changed. Repeat the operation.')
+            if dispatch_write:
+                record_action_dispatch()
             return await self._http(method, base + path, token, headers, service=CATALOG[provider]['label'], **kwargs)
         result = await request_connector(CATALOG[provider]['label'], request, retry_read=retry_read)
         return json.loads(json.dumps(result).replace(record['access_token'], '[redacted]'))
@@ -161,7 +175,7 @@ class ProviderRegistry:
         if provider not in CATALOG: raise ValueError('Unknown provider')
         async with self.lock:
             record = await asyncio.to_thread(self.vault.load, provider)
-            if not record: raise ValueError('Provider is not connected')
+            if not record: raise ConnectorFailure('authorization', 'Provider is not connected. Connect the account.')
             return record
     async def read(self, provider, action, args):
         if provider not in CATALOG or action not in CATALOG[provider]['reads']: raise ValueError('Unsupported provider read')
@@ -209,11 +223,11 @@ class ProviderRegistry:
         if payload.get('connectionId') != record['connectionId'] or payload.get('account') != record['identity'] or payload.get('origin') != record['origin']:
             raise ActionPreflightError('Provider account changed; create a new approval')
         if kind == 'slack.send':
-            result = await self._request(provider, 'POST', '/api/chat.postMessage', record, json=dict(channel=payload['channel'],
+            result = await self._request(provider, 'POST', '/api/chat.postMessage', record, dispatch_write=True, json=dict(channel=payload['channel'],
                 text=payload['text'], mrkdwn=False, unfurl_links=False, unfurl_media=False))
             return {k:result.get(k) for k in ('ok','channel','ts')}
         if kind == 'mastodon.publish':
-            result = await self._request(provider, 'POST', '/api/v1/statuses', record,
+            result = await self._request(provider, 'POST', '/api/v1/statuses', record, dispatch_write=True,
                 headers={'Idempotency-Key': approval_id}, json=dict(status=payload['text'], visibility=payload['visibility']))
             return {k:result.get(k) for k in ('id','url','visibility')}
         raise ValueError('Unsupported provider write')

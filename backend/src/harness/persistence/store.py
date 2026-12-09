@@ -89,6 +89,7 @@ class LocalStore:
             CREATE TABLE IF NOT EXISTS workflows(id TEXT PRIMARY KEY,definition TEXT NOT NULL,created_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY,prompt TEXT NOT NULL,next_run_at INTEGER NOT NULL,interval_seconds INTEGER,cron TEXT,timezone TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY,task_id TEXT,kind TEXT NOT NULL,payload TEXT NOT NULL,summary TEXT NOT NULL,digest TEXT NOT NULL,status TEXT NOT NULL,expires_at INTEGER NOT NULL,result TEXT,error TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS approval_preflight(approval_id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,task_id TEXT,dedupe_key TEXT UNIQUE,read_at INTEGER,created_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,type TEXT NOT NULL,task_id TEXT,detail TEXT NOT NULL,created_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS usage(run_id TEXT PRIMARY KEY,day TEXT NOT NULL,reserved_tokens INTEGER NOT NULL,input_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
@@ -319,11 +320,24 @@ class LocalStore:
             for r in self._rows("SELECT * FROM tasks WHERE status='running' AND id NOT IN (SELECT id FROM workflows)"):
                 exhausted=r['attempts']>=max_attempts; self.db.execute('UPDATE tasks SET status=?,error=?,updated_at=? WHERE id=?',('failed' if exhausted else 'queued','Restart recovery exhausted retry limit' if exhausted else 'Interrupted run requeued after restart',_now(),r['id'])); failed+=int(exhausted); requeued+=int(not exhausted)
             now = _now()
+            rejected = self._rows('''UPDATE approvals SET status='failed',result=?,error=?,updated_at=?
+                WHERE status='executing' AND id IN (SELECT approval_id FROM approval_preflight)
+                RETURNING id,task_id''', canonical_json({'delivery': 'not_dispatched'}),
+                'Action stopped before delivery. Process stopped during preflight.', now)
+            self.db.execute('DELETE FROM approval_preflight')
+            for approval in rejected:
+                self.append_event('action.preflight-rejected',
+                                  {'approvalId': approval['id'], 'message': 'Process stopped during preflight'}, approval['task_id'])
             uncertain=self.db.execute("UPDATE approvals SET status='uncertain',error='Process stopped during action; reconcile before retry',updated_at=? WHERE status='executing'",(now,)).rowcount
             held=self.db.execute("""UPDATE tasks SET status='waiting_approval',updated_at=?
                 WHERE id IN (SELECT task_id FROM approvals WHERE status='uncertain'
                     OR (status IN ('pending','approved') AND expires_at>?)) AND status='queued'""",(now,now)).rowcount
-            return dict(requeued=max(0,requeued-held),failed=failed,uncertain=uncertain)
+            resumed = 0
+            for task_id in {approval['task_id'] for approval in rejected if approval['task_id']}:
+                if not self.has_task_approval(task_id, ('pending', 'approved', 'executing', 'uncertain')):
+                    resumed += self.db.execute("UPDATE tasks SET status='queued',updated_at=? WHERE id=? AND status='waiting_approval'",
+                                              (now, task_id)).rowcount
+            return dict(requeued=max(0,requeued-held)+resumed,failed=failed,uncertain=uncertain,preflightRejected=len(rejected))
         return self._tx(work)
     def create_workflow(self,input):
         d=validate_workflow(input); id='workflow-'+_id(); now=_now()
@@ -430,6 +444,13 @@ class LocalStore:
         return dict(approvals=[self._approval(row) for row in rows[:limit]],
                     nextBefore=rows[limit - 1]['id'] if len(rows) > limit else None)
 
+    def latest_task_preflight_rejection(self, task_id):
+        latest = self.db.execute('SELECT id,status,result FROM approvals WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1',
+                                 (task_id,)).fetchone()
+        if latest and latest['status'] == 'failed' and latest['result'] == canonical_json({'delivery': 'not_dispatched'}):
+            return latest['id']
+        return None
+
     def task_approvals(self, task_id):
         return [self._approval(row) for row in self._rows(
             'SELECT * FROM approvals WHERE task_id=? ORDER BY created_at DESC,rowid DESC', task_id)]
@@ -467,16 +488,44 @@ class LocalStore:
         if a['expiresAt']<=_now(): self.db.execute("UPDATE approvals SET status='expired',updated_at=? WHERE id=? AND status='pending'",(_now(),id)); raise ValueError('Approval expired')
         if not self.db.execute("UPDATE approvals SET status=?,updated_at=? WHERE id=? AND status='pending'",(decision,_now(),id)).rowcount: raise ValueError('Approval is no longer pending')
         return self.get_approval(id)
-    def claim_execution(self,id):
-        a=self.get_approval(id)
-        if not a: raise ValueError('Approval not found')
-        if a['status']!='approved': raise ValueError('Action is not approved or already claimed')
-        if a['expiresAt']<=_now(): self.db.execute("UPDATE approvals SET status='expired',updated_at=? WHERE id=? AND status='approved'",(_now(),id)); raise ValueError('Approval expired')
-        if not self.db.execute("UPDATE approvals SET status='executing',updated_at=? WHERE id=? AND status='approved'",(_now(),id)).rowcount: raise ValueError('Action already claimed')
-        return self.get_approval(id)
-    def complete_action(self,id,outcome):
-        if not (a:=self.get_approval(id)) or a['status']!='executing': raise ValueError('Action is not executing')
-        self.db.execute('UPDATE approvals SET status=?,result=?,error=?,updated_at=? WHERE id=?',('failed' if outcome.get('error') else 'completed',canonical_json(outcome['result']) if 'result' in outcome else None,outcome.get('error'),_now(),id)); return self.get_approval(id)
+    def claim_execution(self, id, *, preflight=False):
+        approval = self.get_approval(id)
+        if not approval: raise ValueError('Approval not found')
+        if approval['status'] != 'approved': raise ValueError('Action is not approved or already claimed')
+        if approval['expiresAt'] <= _now():
+            self.db.execute("UPDATE approvals SET status='expired',updated_at=? WHERE id=? AND status='approved'", (_now(), id))
+            raise ValueError('Approval expired')
+
+        def work():
+            if not self.db.execute("UPDATE approvals SET status='executing',updated_at=? WHERE id=? AND status='approved'",
+                                   (_now(), id)).rowcount:
+                raise ValueError('Action already claimed')
+            if preflight:
+                self.db.execute('INSERT INTO approval_preflight VALUES (?)', (id,))
+            return self.get_approval(id)
+
+        return self._tx(work)
+
+    def record_action_dispatch(self, approval):
+        def work():
+            if not self.db.execute('DELETE FROM approval_preflight WHERE approval_id=?', (approval['id'],)).rowcount:
+                raise RuntimeError('Action has no active preflight')
+            self.append_event('action.dispatched', {'approvalId': approval['id'], 'kind': approval['kind']}, approval['taskId'])
+
+        self._tx(work)
+
+    def complete_action(self, id, outcome):
+        def work():
+            if not (approval := self.get_approval(id)) or approval['status'] != 'executing':
+                raise ValueError('Action is not executing')
+            self.db.execute('DELETE FROM approval_preflight WHERE approval_id=?', (id,))
+            self.db.execute('UPDATE approvals SET status=?,result=?,error=?,updated_at=? WHERE id=?',
+                            ('failed' if outcome.get('error') else 'completed',
+                             canonical_json(outcome['result']) if 'result' in outcome else None,
+                             outcome.get('error'), _now(), id))
+            return self.get_approval(id)
+
+        return self._tx(work)
     def mark_action_uncertain(self,id,error):
         a=self.get_approval(id)
         if not a: raise ValueError('Approval not found')

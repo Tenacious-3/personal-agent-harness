@@ -33,7 +33,7 @@ from harness.integrations.mcp import MCPRegistry
 from harness.knowledge.freshness import FreshnessVerifier
 
 
-from harness.core.utils import ActionPreflightError, now_ms, text, dump, safe_error
+from harness.core.utils import ActionPreflightError, action_dispatch, now_ms, text, dump, safe_error
 
 
 WRITES = {'browser.click', 'browser.fill', 'gmail.send', 'calendar.create', 'sheets.update', 'workspace.execute', 'skill.save', 'slack.send', 'mastodon.publish', 'mcp.call'}
@@ -420,8 +420,19 @@ class Runtime:
         if task and task['status'] == 'waiting_approval' and not blocked: self.store.update_task(task_id, {'status': 'queued'})
 
     async def execute_action(self, approval):
-        claimed = self.store.claim_execution(approval['id']); payload = claimed['payload']; task_id = claimed['taskId']
+        claimed = self.store.claim_execution(approval['id'], preflight=True)
+        payload, task_id = claimed['payload'], claimed['taskId']
         self.store.append_event('action.started', {'approvalId': claimed['id'], 'kind': claimed['kind']}, task_id)
+        dispatched = False
+
+        def record_dispatch():
+            nonlocal dispatched
+            if dispatched:
+                raise RuntimeError('Action already dispatched')
+            self.store.record_action_dispatch(claimed)
+            dispatched = True
+
+        dispatch_context = action_dispatch.set(record_dispatch)
         try:
             kind = claimed['kind']
             if kind.startswith('browser.'):
@@ -430,7 +441,7 @@ class Runtime:
                 if not tab or tab['url'] != payload.get('expectedUrl'): raise ActionPreflightError('Browser page changed; create a new approval')
                 if not isinstance(payload.get('selector'), str) or not payload['selector'] or len(payload['selector']) > 2000:
                     raise ActionPreflightError('Invalid browser selector')
-                result = await self.browser.click(payload['tabId'], payload['selector']) if kind == 'browser.click' else await self.browser.fill(payload['tabId'], payload['selector'], payload.get('value', ''))
+                result = await self.browser.click(payload['tabId'], payload['selector'], expected_url=payload['expectedUrl']) if kind == 'browser.click' else await self.browser.fill(payload['tabId'], payload['selector'], payload.get('value', ''), expected_url=payload['expectedUrl'])
             elif kind in ('gmail.send', 'calendar.create'): result = await self.google.execute_write(kind, payload)
             elif kind == 'mcp.call': result = await self.mcp.execute_write(payload)
             elif kind == 'sheets.update':
@@ -446,21 +457,28 @@ class Runtime:
             elif kind == 'skill.save': result = await self.workspace.save_skill(payload['name'], payload['content'])
             else: raise ActionPreflightError('Unsupported approved action')
             completed = self.store.complete_action(claimed['id'], {'result': result or {'ok': True}})
-            self.store.append_event('action.completed', {'approvalId': claimed['id'], 'result': result}, task_id)
-            self.store.add_notification(dict(title='Action completed', body=claimed['summary'], taskId=task_id, dedupeKey=f"action:{claimed['id']}"))
-            self.resume_task(task_id); return completed
-        except ActionPreflightError as error:
-            message = f'Action stopped before delivery. {safe_error(error)}'
-            failed = self.store.complete_action(claimed['id'], {'error': message})
-            self.store.append_event('action.preflight-rejected', {'approvalId': claimed['id'], 'message': message}, task_id)
-            self.resume_task(task_id)
-            return failed
         except BaseException as error:
-            message = f'Action outcome needs review: {safe_error(error)}. Reconcile with the destination before retrying.'
-            uncertain = self.store.mark_action_uncertain(claimed['id'], message)
-            self.store.append_event('action.uncertain', {'approvalId': claimed['id'], 'message': message}, task_id)
-            if isinstance(error, asyncio.CancelledError): raise
-            return uncertain
+            if dispatched:
+                message = f'Action outcome needs review: {safe_error(error)}. Reconcile with the destination before retrying.'
+                execution = self.store.mark_action_uncertain(claimed['id'], message)
+                event_type = 'action.uncertain'
+            else:
+                message = f'Action stopped before delivery. {safe_error(error)}'
+                execution = self.store.complete_action(claimed['id'], {'error': message, 'result': {'delivery': 'not_dispatched'}})
+                event_type = 'action.preflight-rejected'
+                self.resume_task(task_id)
+            self.store.append_event(event_type, {'approvalId': claimed['id'], 'message': message}, task_id)
+            if not isinstance(error, Exception):
+                raise
+            return execution
+        finally:
+            action_dispatch.reset(dispatch_context)
+
+        self.store.append_event('action.completed', {'approvalId': claimed['id'], 'result': result}, task_id)
+        self.store.add_notification(dict(title='Action completed', body=claimed['summary'], taskId=task_id,
+                                         dedupeKey=f"action:{claimed['id']}"))
+        self.resume_task(task_id)
+        return completed
 
     def cancel_task(self, task_id):
         candidate = self.store.get_task(task_id)
@@ -473,7 +491,7 @@ class Runtime:
         task = self.store.get_task(task_id)
         if not task:
             raise ValueError('Task not found')
-        return self.task_controls(task)
+        return {**self.task_controls(task), 'preflightRejectedApprovalId': self.store.latest_task_preflight_rejection(task_id)}
 
     def task_controls(self, task, *, workflow_tasks=None):
         workflow_id = self.task_workflow_id(task)

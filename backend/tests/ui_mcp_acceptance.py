@@ -20,18 +20,28 @@ SECRET = "synthetic-mcp-token-not-a-real-credential"
 class OfflineMCP:
     def __init__(self):
         self.calls = []
+        self.save_description = "Create a synthetic note."
+        self.lose_write_response = False
+        self.throttle_discovery = False
 
     async def initialize(self):
         return None
 
     async def list_tools(self, *args, **kwargs):
+        if self.throttle_discovery:
+            self.throttle_discovery = False
+            request = httpx.Request('POST', SERVER_URL, headers={'Authorization': f'Bearer {SECRET}'})
+            response = httpx.Response(429, text=SECRET, headers={'Retry-After': '1'}, request=request)
+            raise httpx.HTTPStatusError(SECRET, request=request, response=response)
         return ListToolsResult(tools=[
             Tool(name="lookup_note", description="Look up a synthetic note.", inputSchema={"type": "object", "properties": {"query": {"type": "string"}}}),
-            Tool(name="save_note", description="Create a synthetic note.", inputSchema={"type": "object", "properties": {"text": {"type": "string"}}}),
+            Tool(name="save_note", description=self.save_description, inputSchema={"type": "object", "properties": {"text": {"type": "string"}}}),
         ])
 
     async def call_tool(self, name, arguments=None, *args, **kwargs):
         self.calls.append((name, arguments))
+        if name == "save_note" and self.lose_write_response:
+            raise TimeoutError("Synthetic response loss")
         return CallToolResult(content=[TextContent(type="text", text="Synthetic tool result")])
 
 
@@ -90,7 +100,14 @@ class MCPUIAcceptance(unittest.TestCase):
                             expect(server).to_be_visible()
                             expect(page.get_by_label("MCP bearer token (optional)", exact=True)).to_have_value("")
                             self.assertNotIn(SECRET, api.get("/api/mcp").text)
-                            page.get_by_role("button", name="Discover MCP tools", exact=True).click()
+                            session.throttle_discovery = True
+                            discover = page.get_by_role("button", name="Discover MCP tools", exact=True)
+                            discover.click()
+                            expect(server.get_by_text("MCP rate limited the request", exact=False)).to_be_visible()
+                            self.assertNotIn(SECRET, page.locator("body").inner_text())
+                            self.assertEqual(len(failures), 1)
+                            self.assertEqual(failures.pop()[0], 429)
+                            discover.click()
                             expect(page.get_by_label("Access for lookup_note", exact=True)).to_have_value("disabled")
                             expect(page.get_by_label("Access for save_note", exact=True)).to_have_value("disabled")
                             self.assertEqual(session.calls, [])
@@ -100,6 +117,35 @@ class MCPUIAcceptance(unittest.TestCase):
                             expect(server.get_by_text("Tool access saved.", exact=True)).to_be_visible()
                             tools = api.get("/api/mcp").json()["connections"][0]["tools"]
                             self.assertEqual({tool["name"]: tool["access"] for tool in tools}, {"lookup_note": "read", "save_note": "approval"})
+                            server_id = api.get("/api/mcp").json()["connections"][0]["id"]
+
+                            def propose(summary):
+                                response = api.post("/api/actions", json={"kind": "mcp.call", "summary": summary,
+                                    "payload": {"id": server_id, "tool": "save_note", "arguments": {"text": summary}}})
+                                response.raise_for_status()
+                                return response.json()["id"]
+
+                            blocked_id = propose("Review stale write")
+                            session.save_description = "Changed after review."
+                            page.goto(f"{origin}/#/approvals?id={blocked_id}")
+                            page.get_by_role("button", name="Approve this exact action", exact=True).click()
+                            blocked = page.get_by_role("article").filter(has_text="Review stale write")
+                            expect(blocked.get_by_text("not sent", exact=True)).to_be_visible()
+                            expect(blocked.get_by_text("Resolve the preflight issue", exact=False)).to_be_visible()
+                            expect(blocked.get_by_role("button", name="Record checked outcome")).to_have_count(0)
+                            self.assertEqual(session.calls, [])
+                            self.assertEqual(api.get(f"/api/approvals/{blocked_id}").json()["result"], {"delivery": "not_dispatched"})
+
+                            session.save_description = "Create a synthetic note."
+                            session.lose_write_response = True
+                            uncertain_id = propose("Review write with response loss")
+                            page.goto(f"{origin}/#/approvals?id={uncertain_id}")
+                            page.get_by_role("button", name="Approve this exact action", exact=True).click()
+                            uncertain = page.get_by_role("article").filter(has_text="Review write with response loss")
+                            expect(uncertain.get_by_text("uncertain", exact=True)).to_be_visible()
+                            expect(uncertain.get_by_role("button", name="Record checked outcome")).to_be_visible()
+                            expect(uncertain.get_by_role("button", name="Approve this exact action")).to_have_count(0)
+                            self.assertEqual(session.calls, [("save_note", {"text": "Review write with response loss"})])
                             page.set_viewport_size({"width": 390, "height": 844})
                             self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"))
                             page.set_viewport_size({"width": 1280, "height": 900})
@@ -114,7 +160,7 @@ class MCPUIAcceptance(unittest.TestCase):
                         expect(page.get_by_label("MCP server Synthetic notes", exact=True).get_by_text("Tool access saved.", exact=True)).to_be_visible()
                         page.get_by_role("button", name="Remove MCP server", exact=True).click()
                         expect(page.get_by_label("MCP server Synthetic notes", exact=True)).to_have_count(0)
-                    self.assertEqual(session.calls, [])
+                    self.assertEqual(session.calls, [("save_note", {"text": "Review write with response loss"})])
                     self.assertEqual(errors, [])
                     self.assertEqual(failures, [])
                     self.assertEqual(external, [])

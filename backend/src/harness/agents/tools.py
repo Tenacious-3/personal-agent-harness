@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from harness.agents.capabilities import AgentCapabilities
 from harness.core.callbacks import _invoke
+from harness.integrations.failures import ConnectorFailure
 
 
 OPERATIONS = (
@@ -83,7 +84,10 @@ def _build_tools(caps: AgentCapabilities, function_tool: Any, WebSearchTool: Any
         ) -> Any:
             if len(argumentsJson) > 16000:
                 raise ValueError("Operation arguments exceed 16000 characters")
-            result = await _invoke(caps.operate, operation, argumentsJson)
+            try:
+                result = await _invoke(caps.operate, operation, argumentsJson)
+            except ConnectorFailure as error:
+                return error.public()
             encoded = json.dumps(result, ensure_ascii=False, default=str)
             return {"truncated": True, "excerpt": encoded[:14000]} if len(encoded) > 14000 else result
         tools.append(operation_tool)

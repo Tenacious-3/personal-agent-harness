@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from tests.offline_loop import OfflineAsyncCase
 from harness.core.config import Config
+from harness.core.utils import record_action_dispatch
 from harness.application.runtime import Runtime
 from harness.persistence.store import LocalStore
 
@@ -335,10 +336,29 @@ class RuntimeTests(OfflineAsyncCase):
         self.browser.status.return_value = {'manualControl': False}
         approval = await self.runtime.propose_action('browser.click', {'tabId': 'tab', 'selector': '#x'}, 'Third reviewed click')
         self.runtime.store.decide_approval(approval['id'], 'approved', approval['digest'])
-        self.browser.click.side_effect = TimeoutError('Response lost')
+        async def lose_response(*args, **kwargs):
+            record_action_dispatch()
+            raise TimeoutError('Response lost')
+
+        self.browser.click.side_effect = lose_response
         result = await self.runtime.execute_action(approval)
         self.assertEqual(result['status'], 'uncertain'); self.assertEqual(self.browser.click.await_count, 1)
+        events = [event['type'] for event in self.runtime.store.list_events() if event['detail'].get('approvalId') == approval['id']]
+        self.assertEqual(events, ['action.uncertain', 'action.dispatched', 'action.started'])
         self.assertEqual((await self.request('/tasks', {'prompt': 'Unrelated task'}))[0], 202)
+
+    async def test_rejected_local_validation_keeps_task_receipt_and_does_not_dispatch(self):
+        task = self.runtime.store.create_task({'prompt': 'Save a reviewed skill'})
+        approval = await self.runtime.propose_action('skill.save', {'name': 'Invalid Name', 'content': 'Synthetic text'},
+                                                     'Review invalid skill', task['id'])
+        decision = {'decision': 'approved', 'expectedDigest': approval['digest']}
+        status, result = await self.request(f"/approvals/{approval['id']}/decision", decision)
+        self.assertEqual((status, result['status'], result['result']), (200, 'failed', {'delivery': 'not_dispatched'}))
+        self.assertIn('Procedure name', result['error'])
+        _, inspected = await self.request(f"/tasks/{task['id']}")
+        self.assertEqual(inspected['preflightRejectedApprovalId'], approval['id'])
+        self.assertFalse(inspected['requiresReconciliation'])
+        self.assertEqual((await self.request(f"/approvals/{approval['id']}/decision", decision))[0], 409)
 
     async def test_container_does_not_offer_an_unreachable_manual_browser_window(self):
         self.config.container_mode = True

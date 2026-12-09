@@ -118,6 +118,10 @@ export function Tasks({
               {Boolean(item.error) && (
                 <p className="task-error">{txt(item.error)}</p>
               )}
+              {Boolean(item.preflightRejectedApprovalId) && <Button
+                label="Review action that was not sent"
+                onClick={() => navigate("Approvals", txt(item.preflightRejectedApprovalId))}
+              />}
               {item.status === "waiting_approval" && item.requiresReconciliation !== true && (
                 <Button
                   label="Review pending actions"
