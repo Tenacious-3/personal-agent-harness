@@ -71,6 +71,14 @@ async def dispatch(runtime, method, path, body=None, query=None):
                 approval = runtime.store.get_approval(id_)
                 if not approval: raise ValueError('Approval not found')
                 return JSONResponse(approval)
+            if re.fullmatch(r'/notifications/[^/]+', route):
+                receipt = runtime.store.get_notification(id_)
+                if not receipt: raise ValueError('Inbox receipt not found')
+                return JSONResponse(receipt)
+            if re.fullmatch(r'/events/[^/]+', route):
+                event = runtime.store.get_event(id_)
+                if not event: raise ValueError('Activity event not found')
+                return JSONResponse(event)
             for name, getter in [('goals', runtime.store.list_goals), ('schedules', runtime.store.list_schedules), ('notifications', runtime.store.list_notifications), ('events', runtime.store.list_events)]:
                 if route == '/' + name: return JSONResponse({name: getter()})
             if route == '/connections': return JSONResponse({'google': await runtime.google.status(), 'providers':await runtime.providers.status()})

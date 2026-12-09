@@ -125,7 +125,7 @@ export function App() {
       {view==="Chat"&&<Chat api={api} model={txt(runtime.model)||"GPT-6 Luna"}/>}
       <div className={view==="Chat"?"workspace-hidden":"workspace-page-content"}>
         {view==="Goals"&&<Goals api={api}/>}
-        {view==="Memory"&&<Memory api={api}/>}
+        {view==="Memory"&&<Memory api={api} documentId={id} navigate={setView}/>}
         {view==="History"&&<HistoryExplorer api={api} sourceId={id} sourceKind={kind} navigate={setView}/>}
         {view==="People"&&<People api={api}/>}
         {view==="Repairs"&&<Repairs api={api}/>}
@@ -135,10 +135,10 @@ export function App() {
         {view==="Workflows"&&<Workflows api={api} workflowId={id} navigate={setView}/>}
         {view==="Browser"&&<Browser api={api} token={token} navigate={setView}/>}
         {view==="Approvals"&&<Approvals key={JSON.stringify([kind, id])} api={api} recordId={id} recordKind={kind} navigate={setView}/>}
-        {view==="Inbox"&&<Inbox api={api} navigate={setView}/>}
+        {view==="Inbox"&&<Inbox api={api} navigate={setView} receiptId={id}/>}
         {view==="Files"&&<Files api={api}/>}
         {view==="Connections"&&<Connections api={api} runtime={runtime} navigate={setView}/>}
-        {view==="Activity"&&<Activity api={api} navigate={setView}/>}
+        {view==="Activity"&&<Activity api={api} navigate={setView} eventId={id}/>}
       </div>
     </WorkspaceShell></DraftContext.Provider>}
   </Theme>;

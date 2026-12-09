@@ -11,11 +11,13 @@ import { type Navigate } from "../../app/navigation";
 export function Inbox({
   api,
   navigate,
+  receiptId,
 }: {
   api: Api;
   navigate: Navigate;
+  receiptId?: string;
 }) {
-  const resource = useResource(api, "/notifications", true);
+  const resource = useResource(api, receiptId ? `/notifications/${encodeURIComponent(receiptId)}` : "/notifications", true);
   const action = useAction(resource.reload);
   const [enabled, setEnabled] = useState(
     () =>
@@ -24,22 +26,23 @@ export function Inbox({
       Notification.permission === "granted",
   );
   const seen = useRef<Set<string> | null>(null);
-  const items = list(resource.data, "notifications");
+  const notifications = list(resource.data, "notifications");
+  const items = receiptId ? resource.data.id === receiptId ? [resource.data] : [] : notifications;
   useEffect(() => {
-    if (resource.loading) return;
+    if (resource.loading || receiptId) return;
     if (
       enabled &&
       typeof Notification !== "undefined" &&
       Notification.permission === "granted" &&
       seen.current
     )
-      for (const item of items)
+      for (const item of notifications)
         if (!seen.current.has(txt(item.id)) && !item.readAt && !item.read)
           new Notification(txt(item.title) || "Personal Harness", {
             body: txt(item.body ?? item.message).slice(0, 240),
           });
-    seen.current = new Set(items.map((item) => txt(item.id)));
-  }, [resource.data, resource.loading, enabled]);
+    seen.current = new Set(notifications.map((item) => txt(item.id)));
+  }, [resource.data, resource.loading, enabled, receiptId]);
   const enable = () =>
     void action.run(async () => {
       if (typeof Notification === "undefined")
@@ -56,6 +59,7 @@ export function Inbox({
     });
   return (
     <>
+      {receiptId && <Button label="All inbox receipts" onClick={() => navigate("Inbox")} />}
       <Feedback
         loading={resource.loading}
         error={resource.error || action.error}
@@ -79,7 +83,7 @@ export function Inbox({
         </p>
       </Card>
       <section className="record-list">
-        {!items.length && !resource.loading && (
+        {!items.length && !resource.loading && !receiptId && (
           <Empty title="You're all caught up.">
             Meaningful results and requests will appear here.
           </Empty>
@@ -97,13 +101,15 @@ export function Inbox({
                 </span>
               </div>
               <p>{txt(item.body ?? item.message)}</p>
-              {Boolean(item.taskId) && (
-                <Button
-                  label="View task"
-                  variant="ghost"
-                  onClick={() => navigate("Tasks", txt(item.taskId))}
-                />
-              )}
+              <div className="button-row">
+                {!receiptId && <Button label="Inspect receipt" variant="ghost" onClick={() => navigate("Inbox", txt(item.id))} />}
+                {Boolean(item.approvalId) &&
+                  <Button label="View approval" variant="ghost" onClick={() => navigate("Approvals", txt(item.approvalId))} />}
+                {item.workflowId
+                  ? <Button label="View workflow" variant="ghost" onClick={() => navigate("Workflows", txt(item.workflowId))} />
+                  : Boolean(item.taskId) &&
+                    <Button label="View task" variant="ghost" onClick={() => navigate("Tasks", txt(item.taskId))} />}
+              </div>
             </div>
             {!item.readAt && !item.read && (
               <Button

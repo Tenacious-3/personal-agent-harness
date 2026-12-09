@@ -7,8 +7,9 @@ import { useResource } from "../../hooks/useResource";
 import { useAction } from "../../hooks/useAction";
 import { Empty, Card, Status, Feedback, Refresh } from "../../components/ui";
 import { MemoryDocuments } from "./MemoryDocuments";
+import type { Navigate } from "../../app/navigation";
 
-export function Memory({ api }: { api: Api }) {
+export function Memory({ api, documentId, navigate }: { api: Api; documentId?: string; navigate: Navigate }) {
   const resource = useResource(api, "/memories");
   const action = useAction(resource.reload);
   const [value, setValue] = useState("");
@@ -31,7 +32,7 @@ export function Memory({ api }: { api: Api }) {
     });
   return (
     <>
-      <MemoryDocuments api={api}/>
+      <MemoryDocuments api={api} documentId={documentId} navigate={navigate}/>
       <Feedback
         loading={resource.loading}
         error={resource.error || action.error}
