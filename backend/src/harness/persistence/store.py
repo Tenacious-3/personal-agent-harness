@@ -494,12 +494,36 @@ class LocalStore:
             r=self.db.execute('SELECT * FROM notifications WHERE dedupe_key=?',(key,)).fetchone()
             if r: return self._notification(r)
         id=_id(); self.db.execute('INSERT INTO notifications VALUES (?,?,?,?,?,?,?)',(id,_req(input['title'],'Notification title',300),_req(input['body'],'Notification body'),input.get('taskId'),key,None,_now())); return self._notification(self.db.execute('SELECT * FROM notifications WHERE id=?',(id,)).fetchone())
-    def _notification(self,r): return dict(id=r['id'],title=r['title'],body=r['body'],taskId=r['task_id'],dedupeKey=r['dedupe_key'],readAt=r['read_at'],createdAt=r['created_at'])
+    def _notification(self, row):
+        receipt = dict(id=row['id'], title=row['title'], body=row['body'], taskId=row['task_id'],
+                       dedupeKey=row['dedupe_key'], readAt=row['read_at'], createdAt=row['created_at'])
+        category, _, reference = (row['dedupe_key'] or '').partition(':')
+        if reference and category in ('approval', 'action'):
+            receipt['approvalId'] = reference
+        elif row['task_id'] and category in ('workflow-completed', 'workflow-failed'):
+            receipt['workflowId'] = row['task_id']
+        return receipt
+
+    def get_notification(self, identifier):
+        row = self.db.execute('SELECT * FROM notifications WHERE id=?', (identifier,)).fetchone()
+        return self._notification(row) if row else None
+
     def list_notifications(self,limit=100): return [self._notification(r) for r in self._rows('SELECT * FROM notifications ORDER BY created_at DESC,rowid DESC LIMIT ?',max(1,min(1000,limit)))]
     def mark_read(self,id): self.db.execute('UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id=?',(_now(),id))
     def append_event(self,type,detail=None,task_id=None):
         e=dict(id=_id(),type=_req(type,'Event type',200),taskId=task_id,detail={} if detail is None else detail,createdAt=_now()); self.db.execute('INSERT INTO events VALUES (?,?,?,?,?)',(e['id'],e['type'],task_id,canonical_json(e['detail']),e['createdAt'])); return e
-    def list_events(self,limit=100): return [dict(id=r['id'],type=r['type'],taskId=r['task_id'],detail=json.loads(r['detail']),createdAt=r['created_at']) for r in self._rows('SELECT * FROM events ORDER BY created_at DESC,rowid DESC LIMIT ?',max(1,min(1000,limit)))]
+    def _event(self, row):
+        return dict(id=row['id'], type=row['type'], taskId=row['task_id'],
+                    detail=json.loads(row['detail']), createdAt=row['created_at'])
+
+    def get_event(self, identifier):
+        row = self.db.execute('SELECT * FROM events WHERE id=?', (identifier,)).fetchone()
+        return self._event(row) if row else None
+
+    def list_events(self, limit=100):
+        return [self._event(row) for row in self._rows(
+            'SELECT * FROM events ORDER BY created_at DESC,rowid DESC LIMIT ?', max(1, min(1000, limit)))]
+
     def create_goal(self,input):
         title=_req(input['title'],'Goal title',200); steps=input.get('steps',[]); self._validate_steps(steps)
         now=_now(); id=_id(); self.db.execute('INSERT INTO goals VALUES (?,?,?,?,?,?,?)',(id,title,input.get('description',''),'active',canonical_json(steps),now,now)); return self._goal(self.db.execute('SELECT * FROM goals WHERE id=?',(id,)).fetchone())

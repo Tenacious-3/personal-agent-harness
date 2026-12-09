@@ -6,7 +6,7 @@ import { txt, obj, pretty, list } from "../../lib/format";
 import { useResource } from "../../hooks/useResource";
 import { useAction } from "../../hooks/useAction";
 import { Empty, Card, Status, Feedback, Refresh } from "../../components/ui";
-import { type View } from "../../app/navigation";
+import type { Navigate } from "../../app/navigation";
 import { ManualBrowser } from "./ManualBrowser";
 
 export function Browser({
@@ -16,7 +16,7 @@ export function Browser({
 }: {
   api: Api;
   token: string;
-  navigate: (view: View) => void;
+  navigate: Navigate;
 }) {
   const status = useResource(api, "/browser/status");
   const tabs = useResource(api, "/browser/tabs");
@@ -30,6 +30,7 @@ export function Browser({
   const [image, setImage] = useState("");
   const [selector, setSelector] = useState("");
   const [value, setValue] = useState("");
+  const [requestedApproval, setRequestedApproval] = useState("");
   const [lease, setLease] = useState("");
   const manual = Boolean(status.data.manualViewerActive || lease);
   const viewerAvailable = status.data.manualViewerAvailable === true &&
@@ -70,7 +71,7 @@ export function Browser({
     void action.run(async () => {
       if (!tabId || !selector.trim())
         throw new Error("Choose a tab and an element selector.");
-      await api("/actions", {
+      const request = await api("/actions", {
         kind,
         payload: {
           tabId,
@@ -79,6 +80,7 @@ export function Browser({
         },
         summary: `${kind === "browser.click" ? "Click" : "Fill"} ${selector.trim()} in tab ${tabId}`,
       });
+      setRequestedApproval(txt(request.id));
       setValue("");
     }, "Action requested. Review its exact details in Approvals before execution.");
   const screenshot = () =>
@@ -317,9 +319,9 @@ export function Browser({
               onClick={() => propose("browser.fill")}
             />
             <Button
-              label="View approvals"
+              label={requestedApproval ? "Review requested action" : "View approvals"}
               variant="ghost"
-              onClick={() => navigate("Approvals")}
+              onClick={() => navigate("Approvals", requestedApproval || undefined)}
             />
           </div>
         </div>

@@ -61,7 +61,6 @@ class DocumentUIAcceptance(unittest.TestCase):
                         editor=page.get_by_label('Memory document content',exact=True)
                         editor.fill('Unsaved procedure edits.')
                         page.reload()
-                        procedure_button.click()
                         expect(editor).to_have_value('Unsaved procedure edits.')
                         with httpx.Client(base_url=origin,trust_env=False,headers={'Authorization':'Bearer '+TOKEN}) as api:
                             procedure=next(doc for doc in api.get('/api/memory-documents').json()['documents']
@@ -121,9 +120,12 @@ class DocumentUIAcceptance(unittest.TestCase):
                             self.assertEqual(results[0]['title'], 'memory/agent/project/decisions.md')
                             self.assertNotIn('memory/agent/project/stale-after-restart.md', [result['title'] for result in results])
                         page.get_by_role('button',name='Open document memory/agent/project/decisions.md',exact=True).click()
+                        deleted_bookmark=page.url
                         page.get_by_role('button',name='Remove document',exact=True).click()
                         expect(page.get_by_text('Document and its versions removed. Source conversations are retained.',exact=True)).to_be_visible()
                         self.assertFalse((root/'.assistant/workspace/memory/agent/project/decisions.md').exists())
+                        page.goto(deleted_bookmark)
+                        expect(page.get_by_role('alert')).to_contain_text('Memory document not found')
                     self.assertEqual(errors,[])
                     self.assertEqual(external,[])
                 finally:browser.close()

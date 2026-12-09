@@ -12,21 +12,25 @@ const kindLabel = (kind: unknown) => {
   return ({ message: "Conversation", task: "Task / specialist", workflow: "Workflow", memory: "Saved memory", document: "Memory document", action: "Completed action", tool: "MCP tool result" } as Record<string, string>)[name] || name;
 };
 
-function OriginalSource({ api, id, kind, close }: { api: Api; id: string; kind: string; close: () => void }) {
+function OriginalSource({ api, id, kind, navigate }: { api: Api; id: string; kind: string; navigate: Navigate }) {
   const source = useResource(api, `/recall/item?${new URLSearchParams({ kind, id })}`);
   const selected = source.data;
   return <section className="section-card recall-source" aria-label="Original source">
     <div className="section-heading">
       <div><div className="eyebrow">{kindLabel(kind)}</div><h2>{text(selected.title) || "Original source"}</h2></div>
-      <Button label="Close source" variant="secondary" onClick={close} />
+      <Button label="Close source" variant="secondary" onClick={() => navigate("History")} />
     </div>
     <ErrorNotice value={source.error} />
+    {kind === "document" && <Button label="Open in Memory" onClick={() => navigate("Memory", id)} />}
     {source.loading && <p role="status">Loading source…</p>}
     {selected.id === id && <>
       <p className="section-description">Saved {new Date(Number(selected.createdAt)).toLocaleString()}</p>
       <pre className="break-text">{text(selected.content)}</pre>
       {selected.truncated === true && <p className="section-description">Showing the first 12,000 characters of this source.</p>}
       <small>Source reference: {text(selected.kind)}:{text(selected.id)}</small>
+      {kind === "task" && <Button label="View task" onClick={() => navigate("Tasks", id)} />}
+      {kind === "workflow" && <Button label="View workflow" onClick={() => navigate("Workflows", id)} />}
+      {["action", "tool"].includes(kind) && <Button label="View activity event" onClick={() => navigate("Activity", id)} />}
     </>}
   </section>;
 }
@@ -69,7 +73,7 @@ export function HistoryExplorer({ api, sourceId, sourceKind, navigate }: { api: 
           <small className="section-description">Keyword search stays local and uses no model calls. Search by meaning searches conversations only and may use up to two extra model calls.</small>
         </form>
       </section>
-      {sourceId && <OriginalSource key={`${sourceKind}:${sourceId}`} api={api} id={sourceId} kind={sourceKind || ""} close={() => navigate("History")} />}
+      {sourceId && <OriginalSource key={`${sourceKind}:${sourceId}`} api={api} id={sourceId} kind={sourceKind || ""} navigate={navigate} />}
       {result && (
         <section className="record-list" aria-label="Search results" aria-live="polite">
           <div className="recall-results-heading">
