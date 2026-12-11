@@ -28,6 +28,7 @@ docs = {name: (ROOT / file).read_text(encoding='utf-8') for name, file in {
     'Knowledge & providers': 'docs/KNOWLEDGE-AND-PROVIDERS.md',
     'Google Workspace': 'docs/GOOGLE-WORKSPACE.md',
     'MCP tools': 'docs/MCP.md', 'Local Docker': 'docs/DOCKER.md',
+    'Hosted adapter contracts': 'docs/CLOUDFLARE-ADAPTERS.md',
 }.items()}
 runtime = (ROOT / 'backend/src/harness/api/routes.py').read_text(encoding='utf-8')
 routes = sorted(set(re.findall(r"route == '([^']+)'", runtime)))

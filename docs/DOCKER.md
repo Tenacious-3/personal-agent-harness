@@ -247,6 +247,9 @@ resolve uncertain outcomes against their destinations before resuming work.
 
 ## Cloudflare boundary
 
+The [Cloudflare adapter contracts](CLOUDFLARE-ADAPTERS.md) define the hosted
+boundary and the migration and rollback procedure.
+
 This local Docker setup is the execution/test baseline, not a deployment of the
 current local disk to Workers. A final Workers-based deployment still needs its
 durable state/lease/scheduler adapters, authenticated edge boundary, managed
