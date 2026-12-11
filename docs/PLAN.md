@@ -2,10 +2,9 @@
 
 Build a local-first assistant with GPT-6 Luna only, Astryx UI, persistent state,
 its own Chromium browser, controlled actions and background work. All active
-agent behavior runs in Python; the UI remains React/Astryx. Hosted Python and
-Cloudflare integration follows local acceptance testing. This is an
-independent product inspired by public behavior, not a reproduction of Meta's
-private backend or a promise of Muse feature parity.
+agent behavior runs in Python and the UI uses React/Astryx. Local Docker is the
+supported container baseline. Hosted Python and Cloudflare deployment remain
+deferred.
 
 The dedicated Linux VM is explicitly out of scope at the user's request. Do
 not provision one or make it a prerequisite for local operation.
@@ -25,18 +24,19 @@ Workflow orchestration is implemented locally: validated DAGs, parallel
 specialists, dependency joins, verifier and synthesis agents, persisted stage
 results, bounded retries reusing successful stages, cancellation, and a single
 final inbox answer. Chat can create teams; the Workflows UI exposes progress,
-results and controls. All stages are read-only GPT-6 Luna runs. Component tests
-and frontend build pass. The user also passed the live Python workflow gate:
-specialists, verifier and synthesizer consumed dependency results, each ran once,
-and one final inbox receipt was recorded. Python local/restart and approval
-acceptance checks passed as recorded in `docs/VERIFICATION.md`.
+results and controls. All stages are read-only GPT-6 Luna runs. In the historical
+live workflow check, the specialists, verifier and synthesizer ran once each,
+consumed dependency results where applicable and
+recorded one final inbox receipt. See the [verification ledger](VERIFICATION.md)
+for current gates and dated results.
 
-Independent modules may be prepared in parallel. Being implemented is not the
-same as being live-tested. Do not claim a stage complete without its gate.
+## Local product work
 
-## Product iteration: recall and everyday usability (November 2026)
-
-The current iteration unifies retained chat, memory, task and specialist results, workflow definitions and recorded action outcomes in local keyword search. The agent uses bounded excerpts and can inspect a specific source. Search requires no model calls. Navigation groups daily work, knowledge, automation and settings. Provider-reported cache usage is recorded separately from total usage; character bounds are not token estimates or guaranteed savings.
+Local keyword search covers retained chat, memory, task and specialist results,
+workflow definitions and recorded action outcomes. The agent uses bounded
+excerpts and can inspect a specific source. Search requires no model calls.
+Navigation groups daily work, knowledge, automation and settings. Settings
+shows provider-reported cache usage alongside total usage.
 
 The local application includes owner-managed MCP connections, explicit per-tool
 grants, encrypted credentials, bounded results and searchable receipts. Docker
@@ -47,12 +47,16 @@ and the workspace projects sourced memory documents incrementally. The
 [current verification index](VERIFICATION.md) records the release baseline
 and the scope of each check.
 
-The [prioritized issue tracker](https://github.com/Tenacious-3/personal-agent-harness/issues/30)
-tracks the remaining reliability and product work. Cloudflare durable adapter
-design is tracked under [#28](https://github.com/Tenacious-3/personal-agent-harness/issues/28).
-Actual account setup and hosted deployment remain deferred.
+The [local-first audit](https://github.com/Tenacious-3/personal-agent-harness/issues/30)
+tracks the delivered reliability and product changes. The verification ledger
+links the merged PRs and records the current release gates. The
+[Cloudflare adapter contracts](CLOUDFLARE-ADAPTERS.md) define the hosted
+boundaries and the staging acceptance criteria. Account setup, DNS and
+deployment remain deferred.
 
-A release needs passing backend and Chromium acceptance tests plus frontend checks. Live Google/MCP authorization, model spending and hosted deployment require their own explicit verification; fixture tests do not prove live service connectivity.
+The local release gate requires passing backend, frontend, Chromium and Docker
+checks. Live Google and MCP authorization, paid model evaluation and hosted
+deployment each have separate verification boundaries.
 
 ## Runtime design
 
@@ -115,11 +119,10 @@ models; using GPT-6 Luna for language does not provide those modalities.
 
 ## Verification
 
-Before expansion, TypeScript, frontend build and 19 component tests passed.
-Live model/browser/background operation was not verified. Record current
-evidence and blockers in `docs/VERIFICATION.md`; clearly label test doubles.
-Missing credentials, dependencies, network and process permissions are blockers,
-not successful live tests. Deployment remains deferred until local validation.
+The [verification ledger](VERIFICATION.md) indexes the release and records
+historical live checks at their tested revisions. Use the local gates for
+fixture-backed checks and record any live-account or hosted checks at the
+revision that actually ran them.
 
 ## Additional target capabilities from Muse's self-description
 
@@ -155,44 +158,27 @@ provider consent remain pending; baseline live checks do not establish them.
 
 ## Cloudflare setup deferred by owner
 
-The owner explicitly deferred actual Cloudflare account/domain setup on November
-13, 2026. Do not deploy a temporary/public demo account or ask for API keys in
-chat. Complete local Docker acceptance first. The Cloudflare CLI is available
-through pinned wrangler 4.162.0, but `wrangler whoami` currently reports no login.
-
-Deployment must preserve durable state and approvals; it cannot merely copy the
-local SQLite database into an ephemeral Worker filesystem. Python Workers run in
-Pyodide and need service adapters; Cloudflare Containers also have ephemeral disk
-by default. Before release, select and test authoritative durable storage,
-workspace/browser persistence, crash recovery, owner authentication, secure
-credential storage and scheduled wakeups. A Worker can route authenticated UI
-and API requests, but an unauthenticated reverse proxy is not a production
-assistant. Keep the existing Linux VM exclusion.
-
-Primary platform references:
-- https://developers.cloudflare.com/workers/languages/python/how-python-workers-work/
-- https://developers.cloudflare.com/workers/languages/python/stdlib/
-- https://developers.cloudflare.com/containers/faq/
-- https://developers.cloudflare.com/containers/api/durable-object-container/
-
-This records requirements and the setup deferral, not a claim of Cloudflare
-runtime compatibility, deployed authentication or hosted persistence.
+The owner deferred Cloudflare account and domain setup on November 13, 2026.
+The [adapter contracts](CLOUDFLARE-ADAPTERS.md) cover authoritative durable
+storage, artifacts, browser and runner recovery, owner authentication,
+credentials, scheduled wakeups, migration and rollback. Local conformance
+tests check those boundaries through existing application entry points.
+Cloudflare staging, account authorization and deployment remain deferred.
+The dedicated Linux VM remains out of scope.
 
 
-## Owner-requested backlog: implement later
+## Delivered owner-requested memory work
 
-The agent-managed memory document foundation shipped in
-[#13](https://github.com/Tenacious-3/personal-agent-harness/pull/13). Daily dreams
-and context import build on that foundation. Actual Cloudflare account and
-deployment setup remains deferred.
-
-- [#8 Agent-managed memory documents](https://github.com/Tenacious-3/personal-agent-harness/issues/8): the agent chooses and maintains multiple sourced files from conversations and events.
-- [#9 Daily local-time dreams](https://github.com/Tenacious-3/personal-agent-harness/issues/9): dated dream files at 3 a.m. in the user's location-based timezone, with DST/restart/catch-up behavior.
-- [#10 External assistant context import](https://github.com/Tenacious-3/personal-agent-harness/issues/10): copy a handoff prompt into ChatGPT/Claude/Other, paste the response into this harness, preview and import selected sourced context.
-
-Issues #9 and #10 build on the shipped memory-document foundation in #8.
-Each issue records its acceptance criteria and verification plan. #10 also
-includes the initial copyable handoff prompt.
+- The agent maintains sourced memory documents from conversations and events.
+  [#8 agent-managed memory documents](https://github.com/Tenacious-3/personal-agent-harness/pull/13)
+- In **Schedules**, enable **Nightly dreams** to produce one sourced reflection
+  per local date at 3 a.m. in the selected IANA timezone. Review the result in
+  Memory or History. The schedule handles DST, restart and catch-up.
+  [#9 nightly dreams](https://github.com/Tenacious-3/personal-agent-harness/pull/42)
+- In **Memory**, open **Import context** to copy a handoff prompt into
+  ChatGPT, Claude or another assistant. Paste the response back into the local
+  harness, preview it and select which sourced context to import.
+  [#10 external assistant context import](https://github.com/Tenacious-3/personal-agent-harness/pull/43)
 
 
 ## Chat workspace iteration

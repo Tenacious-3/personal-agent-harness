@@ -1,26 +1,46 @@
 # Verification ledger
 
-## Current verification index — December 8, 2026
+## Current verification index
 
-- **Release baseline** — main at `70e4a55` (November 28) includes durable chat
-  turns, retained task and approval queries, workspace backup, Docker browser
-  sign-in and incremental memory projection. [Merged reliability work](https://github.com/Tenacious-3/personal-agent-harness/pull/32) · [Docker sign-in](https://github.com/Tenacious-3/personal-agent-harness/pull/33) · [Memory projection](https://github.com/Tenacious-3/personal-agent-harness/pull/34)
-- **Fixture verification** — the projection PR passed the Ubuntu Validate
-  workflow. Its jobs build the frontend, run the Python suite and eight
-  Chromium scenarios, and exercise authenticated HTTP, approvals, scheduling,
-  browser policy and SQLite persistence through Docker recreation.
-  [Validate run](https://github.com/Tenacious-3/personal-agent-harness/actions/runs/46165361605)
-- **Live model and browser** — the historical live runs below record GPT-6 Luna,
-  public browser navigation, memory recall, scheduled delivery and a four-agent
-  workflow at their tested revisions.
-- **Real accounts** — the PR fixtures use synthetic credentials and responses.
-  Google and MCP consent and destination access require checks with individual
-  accounts and grants.
-- **Deployment** — the container gate covers local Docker. Hosted Cloudflare
-  work remains deferred. [Cloudflare adapter conformance](https://github.com/Tenacious-3/personal-agent-harness/issues/28)
-- **Open product work** — [daily dream files](https://github.com/Tenacious-3/personal-agent-harness/issues/9),
-  [assistant context import](https://github.com/Tenacious-3/personal-agent-harness/issues/10)
-  and the [prioritized audit backlog](https://github.com/Tenacious-3/personal-agent-harness/issues/30).
+- **Local release baseline** — main at `1969ce8` includes the audit fixes,
+  nightly dreams, reviewed context import, the setup doctor and the offline
+  quality evaluator. Both Validate jobs passed Python, frontend, Chromium and
+  Docker gates for [PR #45](https://github.com/Tenacious-3/personal-agent-harness/pull/45).
+  [Validate run](https://github.com/Tenacious-3/personal-agent-harness/actions/runs/48805807468)
+- **Durable work and review** — retained approvals and cancellation, resumable
+  chat and document drafts, verified backup and rollback, and task retry
+  eligibility and routing to the exact blocking approval.
+  [#35 approvals and code convention](https://github.com/Tenacious-3/personal-agent-harness/pull/35),
+  [#36 chat and drafts](https://github.com/Tenacious-3/personal-agent-harness/pull/36),
+  [#37 workspace backup](https://github.com/Tenacious-3/personal-agent-harness/pull/37),
+  [#38 retained tasks](https://github.com/Tenacious-3/personal-agent-harness/pull/38)
+- **Local context and delivery** — owner corrections persist, retained records
+  link to their source, and connector receipts preserve the preflight and
+  dispatch boundary. Nightly dreams and reviewed context import run locally,
+  alongside incremental memory projection.
+  [#34 projection](https://github.com/Tenacious-3/personal-agent-harness/pull/34),
+  [#39 owner corrections](https://github.com/Tenacious-3/personal-agent-harness/pull/39),
+  [#40 retained record links](https://github.com/Tenacious-3/personal-agent-harness/pull/40),
+  [#41 connector retries](https://github.com/Tenacious-3/personal-agent-harness/pull/41),
+  [#42 nightly dreams](https://github.com/Tenacious-3/personal-agent-harness/pull/42),
+  [#43 context import](https://github.com/Tenacious-3/personal-agent-harness/pull/43)
+- **Setup and reproducibility** — the setup doctor reports readiness with
+  credentials redacted. The local Docker test exercised UI sign-in, control of
+  the dedicated Chromium profile, and persistence across container recreation
+  with synthetic credentials. Two runs of the seven offline quality cases
+  produced identical fixture results and zero regressions.
+  [#33 Docker sign-in](https://github.com/Tenacious-3/personal-agent-harness/pull/33),
+  [#44 setup doctor](https://github.com/Tenacious-3/personal-agent-harness/pull/44),
+  [#45 quality evaluator](https://github.com/Tenacious-3/personal-agent-harness/pull/45)
+- **Hosted design gate** — the adapter conformance tests use local storage,
+  HTTP, scheduling and backup entry points with synthetic responses. The design
+  records the staging checks needed before Cloudflare deployment.
+  [Cloudflare adapter contracts](CLOUDFLARE-ADAPTERS.md)
+- **Live verification** — the historical sections record earlier GPT-6 Luna
+  and browser runs at their tested revisions. Current release evidence uses
+  offline fixtures and synthetic accounts. Live Google and MCP consent and
+  destination access, paid model evaluation, and hosted deployment retain
+  their own acceptance gates.
 
 Run `python3 scripts/container-smoke.py --build --bind-database` on Linux/WSL
 to repeat the local Docker gate. From a clean checkout, run
