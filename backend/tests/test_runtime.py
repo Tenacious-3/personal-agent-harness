@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from tests.offline_loop import OfflineAsyncCase
 from harness.core.config import Config
+from harness.integrations.failures import ConnectorFailure
+from harness.integrations.google import CALENDAR_SCOPE, GMAIL_READ_SCOPE, SHEETS_SCOPE
 from harness.core.utils import record_action_dispatch
 from harness.application.runtime import Runtime
 from harness.persistence.store import LocalStore
@@ -188,18 +190,84 @@ class RuntimeTests(OfflineAsyncCase):
         self.assertEqual(report['checks']['browser']['status'], 'unavailable')
         self.assertEqual(report['checks']['projection']['status'], 'degraded')
         self.assertEqual(len(self.runtime.store.list_usage()), before)
+        rejected, _ = await self.request('/readiness', {'check': 'model'})
+        self.assertEqual(rejected, 400)
         self.runtime.config.daily_token_limit = 1
-        _, blocked = await self.request('/readiness', {'check': 'model'})
+        _, blocked = await self.request('/readiness', {'check': 'model', 'allowModelUsage': True})
         self.assertEqual(blocked['checks']['model']['status'], 'degraded')
+        self.assertNotIn('usage', blocked)
         self.assertEqual(len(self.runtime.store.list_usage()), before)
         self.runtime.config.daily_token_limit = 100000
-        _, verified = await self.request('/readiness', {'check': 'model'})
+        _, verified = await self.request('/readiness', {'check': 'model', 'allowModelUsage': True})
         self.assertEqual(verified['checks']['model']['status'], 'ready')
         self.assertEqual(len(self.runtime.store.list_usage()), before + 1)
+        self.assertEqual(verified['usage']['runId'], self.runtime.store.list_usage()[0]['runId'])
+        self.assertEqual((verified['usage']['inputTokens'], verified['usage']['outputTokens']), (5, 5))
+        _, event = await self.request('/events/' + verified['eventId'])
+        self.assertEqual(event['type'], 'runtime.readiness')
+        self.assertEqual(event['detail']['usage'], verified['usage'])
         self.runtime.config.daily_token_limit = 0
         status, chat = await self.request('/chat', {'message': 'Verify uncapped chat'})
         self.assertEqual(status, 200, chat)
         self.assertEqual(len(self.runtime.store.list_usage()), before + 2)
+
+    async def test_explicit_connector_readiness_distinguishes_missing_grants_expiry_and_offline(self):
+        self.google.status.return_value = {'configured': True, 'connected': False}
+        self.google.list_mail = AsyncMock()
+        self.google.list_events = AsyncMock()
+        before = len(self.runtime.store.list_events())
+        self.assertEqual((await self.runtime.dispatch('GET', '/health')).status_code, 200)
+        self.assertEqual(len(self.runtime.store.list_events()), before)
+        self.google.status.assert_not_awaited()
+        _, configured = await self.request('/readiness', {'check': 'google'})
+        self.assertEqual(configured['checks']['google']['status'], 'configured')
+        self.google.list_mail.assert_not_awaited()
+
+        self.google.status.return_value = {'configured': True, 'connected': True, 'scopes': [GMAIL_READ_SCOPE]}
+        for category in ('authorization', 'network'):
+            self.google.list_mail.side_effect = ConnectorFailure(category, 'Private diagnostic fixture')
+            _, report = await self.request('/readiness', {'check': 'google'})
+            self.assertEqual(report['checks']['google']['status'], 'degraded')
+            self.assertTrue(report['checks']['google']['recovery'])
+            self.assertNotIn('Private diagnostic fixture', json.dumps(report))
+        self.google.list_mail.assert_awaited_with(max_results=1)
+        self.google.list_mail.side_effect = None
+        self.google.list_mail.return_value = {'private': 'Message content is omitted'}
+        _, report = await self.request('/readiness', {'check': 'google'})
+        self.assertEqual(report['checks']['google']['status'], 'ready')
+        self.assertNotIn('Message content', json.dumps(report))
+
+        self.google.status.return_value['scopes'] = [CALENDAR_SCOPE]
+        _, calendar = await self.request('/readiness', {'check': 'google'})
+        self.assertEqual(calendar['checks']['google']['status'], 'ready')
+        self.assertEqual(self.google.list_events.await_args.kwargs, {'max_results': 1})
+
+        self.google.status.return_value.update(scopes=[SHEETS_SCOPE], capabilities={'sheets': True})
+        self.runtime.sheets = SimpleNamespace(list=AsyncMock(return_value={
+            'sheets': [{'id': 'synthetic-sheet', 'access': 'spreadsheet'}]
+        }), tabs=AsyncMock(), read=AsyncMock())
+        _, sheet = await self.request('/readiness', {'check': 'google'})
+        self.assertEqual(sheet['checks']['google']['status'], 'ready')
+        self.assertIn('metadata', sheet['checks']['google']['detail'])
+        self.runtime.sheets.tabs.assert_awaited_once_with('synthetic-sheet')
+        self.runtime.sheets.read.assert_not_awaited()
+
+        self.runtime.sheets.list.return_value = {'sheets': []}
+        _, unavailable_resource = await self.request('/readiness', {'check': 'google'})
+        self.assertEqual(unavailable_resource['checks']['google']['status'], 'unverified')
+
+    async def test_failed_readiness_model_does_not_export_exception_content(self):
+        async def failed_model(config, prompt, context, caps):
+            self.assertTrue(caps.read_only)
+            self.assertFalse(caps.web_search)
+            self.assertIsNone(caps.operate)
+            self.assertEqual(context, '')
+            raise ValueError('Provider leaked a private fixture credential')
+        self.runtime.runner = failed_model
+        _, report = await self.request('/readiness', {'check': 'model', 'allowModelUsage': True})
+        self.assertEqual(report['checks']['model']['status'], 'degraded')
+        self.assertEqual(report['usage']['status'], 'failed')
+        self.assertNotIn('private fixture credential', json.dumps(self.runtime.store.list_events()))
 
     async def test_old_queued_task_runs_after_more_than_500_completed_records(self):
         old = self.runtime.store.create_task({'prompt': 'Old work must not disappear'})

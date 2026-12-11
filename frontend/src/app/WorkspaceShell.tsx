@@ -3,7 +3,7 @@ import { type Api, type Item } from "../api/client";
 import { Icon } from "../components/Icon";
 import { CompanionPanel } from "../features/activity/CompanionPanel";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
-import { descriptions, navigationGroups, type View } from "./navigation";
+import { descriptions, navigationGroups, type Navigate, type View } from "./navigation";
 
 const primary: {view:View;icon:string}[] = [
   {view:"Chat",icon:"chat"},{view:"History",icon:"search"},{view:"Memory",icon:"memory"},
@@ -14,7 +14,7 @@ const secondary: View[] = ["Inbox","Approvals","Schedules","Browser","Files","Pe
 const pageIcons: Partial<Record<View,string>> = {Chat:"chat",History:"search",Memory:"memory",Goals:"goals",Tasks:"tasks",Workflows:"workflows",Activity:"activity",Connections:"connections",Inbox:"inbox",Approvals:"shield",Schedules:"calendar",Browser:"browser",Files:"folder",People:"people",Repairs:"repair",Evidence:"shield"};
 
 export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,onDisconnect,children}: {
-  api:Api;runtime:Item;view:View;onNavigate:(view:View)=>void;mode:"light"|"dark";
+  api:Api;runtime:Item;view:View;onNavigate:Navigate;mode:"light"|"dark";
   onModeChange:(mode:"light"|"dark")=>void;onDisconnect:()=>void;children:ReactNode;
 }) {
   const [settingsOpen,setSettingsOpen]=useState(false);
@@ -64,7 +64,7 @@ export function WorkspaceShell({api,runtime,view,onNavigate,mode,onModeChange,on
     return()=>query.removeEventListener("change",change);
   },[]);
   useEffect(()=>{if(view!=="Chat")pageHeading.current?.focus();},[view]);
-  const navigate=(next:View)=>{setMoreOpen(false);setPagesOpen(false);setPageQuery("");onNavigate(next);};
+  const navigate:Navigate=(...destination)=>{setMoreOpen(false);setPagesOpen(false);setPageQuery("");onNavigate(...destination);};
   const matchingGroups=navigationGroups.map(group=>({...group,items:group.items.filter(name=>`${name} ${descriptions[name]}`.toLowerCase().includes(pageQuery.toLowerCase().trim()))}));
   return <div className={`workspace-shell ${view==="Chat"?"workspace-chat":"workspace-page-view"}`} data-view={view.toLowerCase()}>
     <aside className="workspace-rail" inert={pagesOpen}>

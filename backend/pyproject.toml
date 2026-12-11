@@ -23,6 +23,7 @@ dependencies = [
 
 [project.scripts]
 harness-server = "harness.api.server:main"
+harness-setup-doctor = "harness.cli.setup_doctor:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/harness"]

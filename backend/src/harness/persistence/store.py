@@ -624,6 +624,10 @@ class LocalStore:
           FROM usage WHERE day=?""",(day,)).fetchone()
         return dict(day=day,chargedTokens=row['charged'],reservedTokens=row['reserved'],
                     inputTokens=row['input'],outputTokens=row['output'],failedTokens=row['failed'])
+    def get_usage(self, run_id):
+        row = self.db.execute('SELECT * FROM usage WHERE run_id=?', (run_id,)).fetchone()
+        return self._usage(row) if row else None
+
     def list_usage(self,limit=100): return [self._usage(r) for r in self._rows('SELECT * FROM usage ORDER BY created_at DESC,rowid DESC LIMIT ?',max(1,min(1000,limit)))]
 
 def _walk_keys(v):

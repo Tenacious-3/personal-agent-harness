@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api } from "../../api/client";
-import type { View } from "../../app/navigation";
+import type { Navigate } from "../../app/navigation";
 import { useResource } from "../../hooks/useResource";
 import { obj, txt } from "../../lib/format";
 import { Connections } from "../connections/Connections";
@@ -13,7 +13,7 @@ type Props = {
   onClose: () => void;
   mode: "light" | "dark";
   onModeChange: (mode: "light" | "dark") => void;
-  onNavigate: (view: View) => void;
+  onNavigate: Navigate;
   onDisconnect: () => void;
 };
 
@@ -33,7 +33,7 @@ function SettingsContent({ api, mode, onModeChange, onNavigate, onClose, onDisco
   const status = useResource(api, "/status");
   const budget = obj(status.data.budget);
   const summary = obj(budget.summary);
-  const navigate = (view: View) => { onClose(); onNavigate(view); };
+  const navigate: Navigate = (...destination) => { onClose(); onNavigate(...destination); };
   const count = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString() : "Unavailable";
   const charged = summary.chargedTokens;
   const limit = budget.dailyTokenLimit;

@@ -55,6 +55,18 @@ class ProviderTests(OfflineAsyncCase):
         self.assertTrue(status['connected']);self.assertNotIn(TOKEN,json.dumps(status))
         await self.registry.disconnect('slack')
         self.assertFalse((self.root/'credentials/providers/slack.enc').exists())
+    async def test_readiness_uses_small_authorized_reads_without_exporting_content(self):
+        for provider in ('slack', 'mastodon', 'shopify', 'homeassistant'):
+            await self.registry.connect_token(provider, TOKEN)
+        self.requests.clear()
+        for provider in ('slack', 'mastodon', 'shopify', 'homeassistant'):
+            self.assertIsNone(await self.registry.check_access(provider))
+        self.assertEqual([(request.method, request.url.path) for request in self.requests],
+            [('GET', '/api/conversations.list'), ('GET', '/api/v1/timelines/home'),
+             ('POST', '/api/2026-10/graphql.json'), ('GET', '/api/')])
+        self.assertEqual([request.url.params.get('limit') for request in self.requests[:2]], ['1', '1'])
+        self.assertIn('first:1', json.loads(self.requests[2].content)['query'])
+
     async def test_failed_auth_never_saves_or_overwrites_a_grant(self):
         await self.registry.connect_token('slack',TOKEN)
         connection=self.registry.vault.load('slack')['connectionId']

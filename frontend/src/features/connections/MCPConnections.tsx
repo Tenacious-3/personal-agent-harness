@@ -4,10 +4,12 @@ import { type Api, type Item } from "../../api/client";
 import { text, rows, pretty } from "../../lib/knowledge";
 import { useData } from "../../hooks/useData";
 import { ErrorNotice } from "../../components/ErrorNotice";
+import type { Navigate } from "../../app/navigation";
+import { ReadinessReport } from "./Readiness";
 
 type Access = "disabled" | "read" | "approval";
 
-export function MCPConnections({ api }: { api: Api }) {
+export function MCPConnections({ api, navigate }: { api: Api; navigate: Navigate }) {
   const state = useData(api, "/mcp");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -39,18 +41,19 @@ export function MCPConnections({ api }: { api: Api }) {
         })} />
       </div>
       <div className="mcp-connections">
-        {rows(state.data.connections).map((connection) => <MCPServer key={text(connection.id)} api={api} connection={connection} reload={state.reload} />)}
+        {rows(state.data.connections).map((connection) => <MCPServer key={text(connection.id)} api={api} connection={connection} reload={state.reload} navigate={navigate} />)}
         {!rows(state.data.connections).length && <p className="section-description">No MCP servers added yet.</p>}
       </div>
     </section>
   );
 }
 
-function MCPServer({ api, connection, reload }: { api: Api; connection: Item; reload: () => Promise<void> }) {
+function MCPServer({ api, connection, reload, navigate }: { api: Api; connection: Item; reload: () => Promise<void>; navigate: Navigate }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [draft, setDraft] = useState<Record<string, Access>>({});
+  const [report, setReport] = useState<Item | null>(null);
   useEffect(() => { setDraft({}); }, [connection.connectionId]);
   const tools = rows(connection.tools);
   const id = encodeURIComponent(text(connection.id));
@@ -69,6 +72,9 @@ function MCPServer({ api, connection, reload }: { api: Api; connection: Item; re
       <ErrorNotice value={error} />
       {notice && <p role="status">{notice}</p>}
       <div className="button-row">
+        <Button label="Check MCP catalogue" variant="secondary" isDisabled={busy} onClick={() => void run(async () => {
+          setReport(await api("/readiness", { check: "mcp", connectorId: text(connection.id) }));
+        })} />
         <Button label="Discover MCP tools" variant="secondary" isDisabled={busy} onClick={() => void run(async () => {
           await api(`/mcp/${id}/test`, {});
           setDraft({});
@@ -76,6 +82,7 @@ function MCPServer({ api, connection, reload }: { api: Api; connection: Item; re
         })} />
         <Button label="Remove MCP server" variant="secondary" isDisabled={busy} onClick={() => void run(async () => { await api(`/mcp/${id}`, undefined, "DELETE"); })} />
       </div>
+      {report && <ReadinessReport report={report} navigate={navigate} />}
       {tools.length > 0 && <p className="section-description">Discovering again removes existing tool access, including when discovery fails. Review and save permissions again afterward.</p>}
       {tools.length > 0 && <>
         <p className="section-description">Disabled tools cannot run. “Always review” asks you to approve each exact call. “Allow without review” trusts this server to respect read access; the harness cannot prove a remote tool is read-only. Tool changes require reviewing its access again.</p>

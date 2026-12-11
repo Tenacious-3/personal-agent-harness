@@ -117,3 +117,25 @@ original and its versions. The receipt's source label and claimed scope are clea
 source is retired. A fingerprint and basic receipt metadata remain for replay
 detection. Backups and
 copies in the originating service have their own retention.
+
+## Setup diagnostics
+
+Run `uv run --directory backend harness-setup-doctor` from the repository root
+to check local SQLite writes, the workspace directory, the memory projection,
+and browser setup without starting the app. A missing workspace is reported
+as unavailable. The doctor does not create a workspace or contact providers.
+
+In **Settings → Connectors → Setup diagnostics**, choose **Check local runtime**,
+**Check Google read access**, or a provider and **Check provider read access**.
+For a saved MCP server, **Check MCP catalogue** checks availability and
+catalogue changes without invoking tools or editing grants. Connector checks are
+limited to the operation named in the report. A saved token alone does not
+verify current permission.
+
+The model check asks for consent before sending a short request. It uses the
+workspace token budget, runs without tools, and records the model run and
+settled usage. **Open diagnostic in Activity** opens the exact local record.
+Expand **Review diagnostic export** to inspect the fields before downloading.
+The export includes only check results, recovery guidance, and local receipt
+and usage references. Account data, credential values, endpoint URLs, and
+provider responses are excluded.

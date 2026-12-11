@@ -104,7 +104,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.settings())
         if method == 'POST':
             if route == '/readiness':
-                return JSONResponse(await check_readiness(runtime, body.get('check', 'local')))
+                return JSONResponse(await check_readiness(runtime, body.get('check', 'local'),
+                    allow_model_usage=body.get('allowModelUsage'), connector_id=body.get('connectorId')))
             if route == '/context-imports/preview':
                 return JSONResponse(runtime.context_imports.preview(body))
             if route == '/context-imports':
