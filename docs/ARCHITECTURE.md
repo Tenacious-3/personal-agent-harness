@@ -10,6 +10,8 @@ the current commands.
 The current implementation runs on the user's computer. **There is no VM.**
 Cloudflare remains a later deployment adapter, not a dependency of local startup.
 All language-model requests use GPT-6 Luna, including memory ranking and summaries.
+See [Cloudflare adapter contracts](CLOUDFLARE-ADAPTERS.md) for the hosted
+authority, failure semantics, and migration plan.
 
 ```mermaid
 flowchart TD
