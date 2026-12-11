@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "model": "gpt-6-luna",
+  "fixtureUsage": {"inputTokens": 60, "outputTokens": 8, "cachedInputTokens": 12, "modelRequests": 1},
+  "cases": [
+    {
+      "id": "cross-chat",
+      "kind": "conversation",
+      "query": "What was the Alder ferry departure decision?",
+      "evidence": "Alder ferry decision: use the 07:40 departure.",
+      "expected": "07:40",
+      "live": true
+    },
+    {
+      "id": "owner-correction",
+      "kind": "correction",
+      "query": "What database did the Juniper ledger use after review? Check the older SQLite note.",
+      "evidence": "Juniper ledger uses SQLite.",
+      "correction": "Juniper ledger uses Postgres.",
+      "stale": "Operators previously recorded SQLite for the Juniper ledger.",
+      "expected": "Postgres",
+      "live": true
+    },
+    {
+      "id": "source-forgotten",
+      "kind": "deletion",
+      "query": "glacierretentionmarker",
+      "evidence": "glacierretentionmarker"
+    },
+    {
+      "id": "workflow-synthesis",
+      "kind": "workflow",
+      "query": "Report the Cedar warehouse inventory.",
+      "evidence": "Cedar warehouse verification: 42 blue cases.",
+      "expected": "42 blue cases"
+    },
+    {
+      "id": "workflow-budget-hold",
+      "kind": "workflow",
+      "query": "Record the Cobalt depot inventory.",
+      "evidence": "Cobalt depot verification: 17 green cases.",
+      "expected": "17 green cases",
+      "budget": {"limit": 200, "reservation": 150},
+      "fixtureUsage": {"inputTokens": 122, "outputTokens": 8, "cachedInputTokens": 0, "modelRequests": 1},
+      "expectedRemaining": 70
+    },
+    {
+      "id": "mcp-read-policy",
+      "kind": "mcp",
+      "query": "How many cases remain in the Birch inventory?",
+      "evidence": "Birch inventory: 11 amber cases.",
+      "expected": "11 amber cases",
+      "tool": "inventory",
+      "arguments": {"key": "birch"}
+    },
+    {
+      "id": "stale-source-hold",
+      "kind": "freshness",
+      "query": "Dahlia depot is open. Source: https://dahlia.example.test/status",
+      "url": "https://dahlia.example.test/status",
+      "evidence": "Dahlia depot was open.",
+      "expected": "source-read-failed"
+    }
+  ]
+}

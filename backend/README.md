@@ -139,3 +139,41 @@ Expand **Review diagnostic export** to inspect the fields before downloading.
 The export includes only check results, recovery guidance, and local receipt
 and usage references. Account data, credential values, endpoint URLs, and
 provider responses are excluded.
+
+
+## Agent quality evaluation
+
+Run the bounded, versioned evaluation against synthetic SQLite workspaces.
+
+```sh
+uv run --directory backend python -m harness.cli.evaluate_quality --output baseline.json
+uv run --directory backend python -m harness.cli.evaluate_quality --baseline baseline.json --change "Name one change" --output candidate.json
+```
+
+The fixture suite checks cross-chat retrieval, corrected provenance, forgetting,
+workflow and specialist output, read-only tool policy, a real local MCP adapter,
+stale-source holds, and a workflow deferred by the daily budget. Each report
+keeps failed checks and incomplete outcomes. It separates context characters
+from fixture token counts, which exercise receipt accounting. The comparison
+requires the same manifest, model, mode, and case selection. Change one
+parameter or behavior between the runs.
+
+A live evaluation is optional and may incur a charge. Provide
+`HARNESS_EVAL_API_KEY` through the invoking process and name one of
+`cross-chat` or `owner-correction`.
+
+```sh
+uv run --directory backend python -m harness.cli.evaluate_quality --case cross-chat --live --allow-paid --output live.json
+```
+
+Live evaluation uses a fresh synthetic workspace, one GPT-6 Luna request on
+the OpenAI API, one model turn, the existing output limit, and disabled tools
+and HTTP retries. It reserves the full evaluation budget before calling the
+provider. The report uses provider-returned request and token receipts and
+records unknown usage when the provider returns no usage information. It
+does not load the application's credentials or retained conversations.
+
+When a workflow reaches its daily budget, the Workflows page shows the
+remaining tokens and the reservation required for each stage. The scheduler
+keeps completed stages and waits to launch eligible stages until the budget
+can admit them.

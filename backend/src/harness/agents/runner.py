@@ -49,7 +49,8 @@ def _citation_urls(value: Any) -> set[str]:
 
 
 async def run_assistant(config: Any, prompt: str, context: str,
-                        capabilities: AgentCapabilities | None = None) -> str:
+                        capabilities: AgentCapabilities | None = None, *,
+                        client_options: dict[str, Any] | None = None) -> str:
     """Run one bounded gpt-6-luna agent call and return its text output."""
     if getattr(config, "model", None) != "gpt-6-luna":
         raise ValueError("This assistant only supports gpt-6-luna.")
@@ -67,7 +68,7 @@ async def run_assistant(config: Any, prompt: str, context: str,
         raise RuntimeError("Install the OpenAI Agents SDK and OpenAI Python client.") from exc
 
     set_tracing_disabled(True)
-    client = AsyncOpenAI(api_key=config.api_key)
+    client = AsyncOpenAI(api_key=config.api_key, **(client_options or {}))
     provider = OpenAIProvider(openai_client=client, use_responses=True)
 
     tools = _build_tools(caps, function_tool, WebSearchTool)
