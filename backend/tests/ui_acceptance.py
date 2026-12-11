@@ -5,6 +5,7 @@ The model runner is deterministic; no secrets or live assistant data are loaded.
 """
 from contextlib import contextmanager
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -62,6 +63,46 @@ def serve(config, runtime_factory_override=None):
 
 
 class UIAcceptance(unittest.TestCase):
+    def test_workflow_budget_hold_keeps_completed_stages_and_explains_reservation(self):
+        async def runner(config, prompt, context, caps):
+            caps.on_usage(80, 10)
+            return 'Completed inventory assessment'
+
+        def factory(config, store):
+            store.set_setting('nightlyDreamEnabled', False)
+            return Runtime(config, store=store, runner=runner)
+
+        with tempfile.TemporaryDirectory(prefix='harness-budget-ui-') as directory:
+            root = Path(directory)
+            config = Config(root=root, data_dir=root / '.assistant', port=0, token=TOKEN,
+                            encryption_secret=TOKEN, api_key='synthetic-model-no-network',
+                            frontend_dir=ROOT / 'frontend/dist', daily_token_limit=130,
+                            run_token_reservation=100)
+            with (sync_playwright() as playwright, serve(config, factory) as origin):
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page()
+                    page.goto(origin + '/#/workflows')
+                    page.get_by_label('Workspace access token').fill(TOKEN)
+                    page.get_by_role('button', name='Connect workspace', exact=True).click()
+                    page.get_by_label('What should the team accomplish?').fill('Budget-limited workflow')
+                    page.get_by_role('button', name='Start workflow', exact=True).click()
+                    notice = page.get_by_text('Waiting for model budget.', exact=False)
+                    expect(notice).to_contain_text('40 tokens remain today.', timeout=15_000)
+                    expect(notice).to_contain_text('100-token reservation')
+                    expect(page.get_by_text('waiting for token budget', exact=False)).to_be_visible()
+                    expect(page.get_by_text(re.compile(r'^Specialist [12] \u00b7 completed$'))).to_be_visible()
+                    with httpx.Client(base_url=origin, trust_env=False,
+                                      headers={'Authorization': f'Bearer {TOKEN}'}) as api:
+                        workflow = api.get('/api/workflows').json()['workflows'][0]
+                        self.assertEqual(workflow['status'], 'running')
+                        self.assertEqual(len(api.get('/api/status').json()['budget']['usage']), 1)
+                        for node in workflow['nodes']:
+                            if node['task']['status'] == 'queued':
+                                self.assertEqual(node['task']['attempts'], 0)
+                finally:
+                    browser.close()
+
     def test_workspace_backup_cli_restores_chat_to_a_new_workspace(self):
         with tempfile.TemporaryDirectory(prefix="harness-restore-ui-") as folder:
             root = Path(folder)

@@ -145,86 +145,97 @@ export function Workflows({ api, workflowId, navigate }: { api: Api; workflowId?
             Start a workflow to follow each agent and its dependencies here.
           </Empty>
         )}
-        {items.map((item) => (
-          <article className="record" key={txt(item.id)}>
-            <div className="record-body">
-              <div className="task-heading">
-                <p>{txt(item.prompt)}</p>
-                <Status value={item.status} />
-              </div>
-              <div className="record-meta">
-                <span>{time(item.createdAt)}</span>
-                <span>GPT-6 Luna · up to 2 agents concurrently</span>
-              </div>
-              {!workflowId && <Button label="Inspect workflow" onClick={() => navigate("Workflows", txt(item.id))} />}
-              {list(item, "nodes").map((node) => {
-                const task = obj(node.task);
-                return (
-                  <details key={txt(node.id)}>
-                    <summary>
-                      {txt(node.role)} · {txt(task.status)}
-                      {task.status === "queued"
-                        ? " (waiting for dependencies or a free slot)"
-                        : ""}
-                    </summary>
-                    <p>Assignment: {txt(node.prompt)}</p>
-                    <p>
-                      Depends on:{" "}
-                      {Array.isArray(node.dependsOn) && node.dependsOn.length
-                        ? node.dependsOn.map(txt).join(", ")
-                        : "none"}
-                    </p>
-                    <p>Attempts: {txt(task.attempts)}</p>
-                    <Button label="Inspect specialist task" onClick={() => navigate("Tasks", txt(task.id))} />
-                    {Boolean(task.result) && <pre>{txt(task.result)}</pre>}
-                    {Boolean(task.error) && (
-                      <p className="task-error">{txt(task.error)}</p>
-                    )}
+        {items.map((item) => {
+          const budget = obj(item.modelBudget);
+          const blockedStages = Array.isArray(budget.blockedStageIds) ? budget.blockedStageIds : [];
+          return (
+            <article className="record" key={txt(item.id)}>
+              <div className="record-body">
+                <div className="task-heading">
+                  <p>{txt(item.prompt)}</p>
+                  <Status value={item.status} />
+                </div>
+                <div className="record-meta">
+                  <span>{time(item.createdAt)}</span>
+                  <span>GPT-6 Luna · up to 2 agents concurrently</span>
+                </div>
+                {blockedStages.length > 0 && (
+                  <p role="status">
+                    Waiting for model budget. {Number(budget.availableTokens).toLocaleString()} tokens remain today.
+                    Each agent needs a {Number(budget.reservationTokens).toLocaleString()}-token reservation before starting.
+                    Completed stages are kept.
+                  </p>
+                )}
+                {!workflowId && <Button label="Inspect workflow" onClick={() => navigate("Workflows", txt(item.id))} />}
+                {list(item, "nodes").map((node) => {
+                  const task = obj(node.task);
+                  return (
+                    <details key={txt(node.id)}>
+                      <summary>
+                        {txt(node.role)} · {txt(task.status)}
+                        {task.status === "queued" && (blockedStages.includes(node.id)
+                          ? " (waiting for token budget)"
+                          : " (waiting for dependencies or a free slot)")}
+                      </summary>
+                      <p>Assignment: {txt(node.prompt)}</p>
+                      <p>
+                        Depends on:{" "}
+                        {Array.isArray(node.dependsOn) && node.dependsOn.length
+                          ? node.dependsOn.map(txt).join(", ")
+                          : "none"}
+                      </p>
+                      <p>Attempts: {txt(task.attempts)}</p>
+                      <Button label="Inspect specialist task" onClick={() => navigate("Tasks", txt(task.id))} />
+                      {Boolean(task.result) && <pre>{txt(task.result)}</pre>}
+                      {Boolean(task.error) && (
+                        <p className="task-error">{txt(task.error)}</p>
+                      )}
+                    </details>
+                  );
+                })}
+                {Boolean(item.result) && (
+                  <details open>
+                    <summary>Final answer</summary>
+                    <pre>{txt(item.result)}</pre>
                   </details>
-                );
-              })}
-              {Boolean(item.result) && (
-                <details open>
-                  <summary>Final answer</summary>
-                  <pre>{txt(item.result)}</pre>
-                </details>
-              )}
-              {Boolean(item.error) && (
-                <p className="task-error">{txt(item.error)}</p>
-              )}
-              {item.status === "failed" && (
-                <Button
-                  label="Retry failed agents"
-                  variant="secondary"
-                  isDisabled={action.busy}
-                  onClick={() =>
-                    void action.run(() =>
-                      api(
-                        `/workflows/${encodeURIComponent(txt(item.id))}/retry`,
-                        {},
-                      ),
-                    )
-                  }
-                />
-              )}
-              {!["completed", "cancelled"].includes(txt(item.status)) && (
-                <Button
-                  label="Cancel workflow"
-                  variant="secondary"
-                  isDisabled={action.busy}
-                  onClick={() =>
-                    void action.run(() =>
-                      api(
-                        `/workflows/${encodeURIComponent(txt(item.id))}/cancel`,
-                        {},
-                      ),
-                    )
-                  }
-                />
-              )}
-            </div>
-          </article>
-        ))}
+                )}
+                {Boolean(item.error) && (
+                  <p className="task-error">{txt(item.error)}</p>
+                )}
+                {item.status === "failed" && (
+                  <Button
+                    label="Retry failed agents"
+                    variant="secondary"
+                    isDisabled={action.busy}
+                    onClick={() =>
+                      void action.run(() =>
+                        api(
+                          `/workflows/${encodeURIComponent(txt(item.id))}/retry`,
+                          {},
+                        ),
+                      )
+                    }
+                  />
+                )}
+                {!["completed", "cancelled"].includes(txt(item.status)) && (
+                  <Button
+                    label="Cancel workflow"
+                    variant="secondary"
+                    isDisabled={action.busy}
+                    onClick={() =>
+                      void action.run(() =>
+                        api(
+                          `/workflows/${encodeURIComponent(txt(item.id))}/cancel`,
+                          {},
+                        ),
+                      )
+                    }
+                  />
+                )}
+              </div>
+            </article>
+          );
+        })}
       </section>
     </>
   );

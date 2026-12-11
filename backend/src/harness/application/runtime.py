@@ -557,7 +557,20 @@ class Runtime:
         return task['parentId'] if task['parentId'] and self.store.get_workflow(task['parentId']) else None
 
     def workflow_view(self, workflow):
-        return {**workflow, **self.store.get_task(workflow['id']), 'nodes': [{**node, 'task': self.store.get_task(workflow_task_id(workflow['id'], node['id']))} for node in workflow['nodes']]}
+        task = self.store.get_task(workflow['id'])
+        nodes = [{**node, 'task': self.store.get_task(workflow_task_id(workflow['id'], node['id']))}
+                 for node in workflow['nodes']]
+        budget = None
+        if task['status'] in ('queued', 'running') and self.config.daily_token_limit:
+            finished = {node['id'] for node in nodes if node['task']['status'] == 'completed'}
+            ready = [node['id'] for node in nodes
+                     if node['task']['status'] == 'queued' and finished.issuperset(node['dependsOn'])]
+            if ready:
+                available = max(0, self.config.daily_token_limit - self.store.usage_summary()['chargedTokens'])
+                reservation = self.config.run_token_reservation
+                if available < reservation:
+                    budget = dict(availableTokens=available, reservationTokens=reservation, blockedStageIds=ready)
+        return {**workflow, **task, 'nodes': nodes, 'modelBudget': budget}
 
     def create_workflow(self, body):
         if sum(self.store.get_task(w['id'])['status'] in ('queued', 'running') for w in self.store.list_workflows()) >= 5: raise ValueError('Too many active workflows')
@@ -626,7 +639,12 @@ class Runtime:
             for task in self.store.iter_queued_tasks():
                 if len(self.active) >= 2: break
                 if task['status'] != 'queued' or not self.workflow_ready(task) or task['id'] in self.active: continue
-                if (self.active or self.chat_busy) and not self.store.has_usage_capacity(self.config.daily_token_limit, self.config.run_token_reservation): break
+                in_flight = self.active or self.chat_busy
+                workflow_stage = task['parentId'] and self.store.get_workflow(task['parentId'])
+                if (in_flight or workflow_stage) and not self.store.has_usage_capacity(
+                        self.config.daily_token_limit, self.config.run_token_reservation):
+                    if in_flight: break
+                    continue
                 id_ = task['id']
                 running = asyncio.create_task(self.run_task(task))
                 self.active[id_] = running
