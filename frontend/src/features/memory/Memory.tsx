@@ -6,12 +6,14 @@ import { txt, obj, pretty, list, time } from "../../lib/format";
 import { useResource } from "../../hooks/useResource";
 import { useAction } from "../../hooks/useAction";
 import { Empty, Card, Status, Feedback, Refresh } from "../../components/ui";
+import { ContextImport } from "./ContextImport";
 import { MemoryDocuments } from "./MemoryDocuments";
 import type { Navigate } from "../../app/navigation";
 
 export function Memory({ api, documentId, navigate }: { api: Api; documentId?: string; navigate: Navigate }) {
   const resource = useResource(api, "/memories");
   const action = useAction(resource.reload);
+  const [importVersion, setImportVersion] = useState(0);
   const [value, setValue] = useState("");
   const [editing, setEditing] = useState("");
   const [kind, setKind] = useState("fact");
@@ -32,7 +34,8 @@ export function Memory({ api, documentId, navigate }: { api: Api; documentId?: s
     });
   return (
     <>
-      <MemoryDocuments api={api} documentId={documentId} navigate={navigate}/>
+      {!documentId && <ContextImport api={api} navigate={navigate} onImported={() => setImportVersion((version) => version + 1)} />}
+      <MemoryDocuments key={importVersion} api={api} documentId={documentId} navigate={navigate}/>
       <Feedback
         loading={resource.loading}
         error={resource.error || action.error}

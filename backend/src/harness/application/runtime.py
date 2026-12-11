@@ -26,6 +26,7 @@ from harness.persistence.chat_turns import ChatTurns
 from harness.agents.workflows import research_workflow, workflow_task_id
 from harness.agents.templates import WorkflowTemplates
 from harness.knowledge.sessions import ChatSessions
+from harness.knowledge.context_imports import ContextImports
 from harness.knowledge.documents import MemoryDocuments
 from harness.workspace.files import WorkspaceService
 from harness.knowledge.index import HistoryIndex, PeopleGraph, RepairQueue
@@ -62,6 +63,7 @@ class Runtime:
         self.chat_turns = ChatTurns(self.store, self.chats)
         self.chat_turns.recover()
         self.documents = MemoryDocuments(self.store)
+        self.context_imports = ContextImports(self.store, self.documents, self.workspace)
         self.nightly_dreams = NightlyDreams(self.store, self.documents)
         self.templates = WorkflowTemplates(self.store)
         self.history_index = HistoryIndex(self.store)

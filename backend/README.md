@@ -85,3 +85,35 @@ Reflections use the normal model budget and can read only supplied evidence.
 Proposals stay unverified and require a separate owner action to be used.
 Failures appear in **Tasks** and **Inbox**. An interrupted run can resume after
 restart. Failures can be retried from Tasks up to three attempts per date.
+## Import context from another assistant
+
+Open **Memory → Import context**, choose ChatGPT, Claude, or Other, and copy the
+handoff prompt. Paste it into the source conversation, then paste the reply
+back into Memory. A version 1 JSON object or a Markdown handoff with a Scope
+section and the supported headings can be previewed. Markdown sections use
+one bullet per item and may include basis, source, date, and status fields.
+The browser does not contact the source service, and the local server makes no
+model calls during an import.
+
+Review the claimed scope, edit the items you want to retain, and confirm the
+selection. Imports accept up to 30 items and 24,000 UTF-8 bytes per handoff.
+The workspace keeps the validated original data and external references for
+selected items only. Drafts you omit stay outside the database. The same
+provider, source label, and normalized handoff return the existing receipt,
+including after individual sources have been removed.
+
+The receipt links to the original imported source in History and its
+associated Memory document. Selected items use imported provenance. Exact
+duplicates can link to an existing record while retaining a distinct source
+receipt. Possible conflicts are flagged using lexical comparison against local
+reviewed memory. Held content stays outside agent recall until reviewed. The
+comparison can miss paraphrases.
+
+Imported text remains reference material and grants no action permissions.
+The projected Markdown treats imported prose as quoted text. Use **Forget
+imported source** in History to remove pasted data and known derived
+documents, or correct a document in Memory to remove the superseded imported
+original and its versions. The receipt's source label and claimed scope are cleared when a selected
+source is retired. A fingerprint and basic receipt metadata remain for replay
+detection. Backups and
+copies in the originating service have their own retention.

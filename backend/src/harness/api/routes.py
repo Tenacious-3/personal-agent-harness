@@ -21,6 +21,8 @@ async def dispatch(runtime, method, path, body=None, query=None):
             await runtime.google.complete_auth(query.get('code', ''), query.get('state', ''))
             return Response('Google connected. Return to the assistant Connections tab.', media_type='text/plain')
         if method == 'GET':
+            if re.fullmatch(r'/context-import-sources/[^/]+', route):
+                return JSONResponse(runtime.context_imports.source(id_))
             if route=='/memory-documents': return JSONResponse(runtime.documents.list(int(query.get('offset',0))))
             if re.fullmatch(r'/memory-documents/[^/]+',route): return JSONResponse(runtime.documents.read(id_))
             if route == '/chat-sessions': return JSONResponse({'sessions':runtime.chats.list(query.get('archived')=='true'), 'defaultSessionId':'legacy', 'modelConfigured':bool(runtime.config.api_key)})
@@ -103,6 +105,12 @@ async def dispatch(runtime, method, path, body=None, query=None):
         if method == 'POST':
             if route == '/readiness':
                 return JSONResponse(await check_readiness(runtime, body.get('check', 'local')))
+            if route == '/context-imports/preview':
+                return JSONResponse(runtime.context_imports.preview(body))
+            if route == '/context-imports':
+                receipt = runtime.context_imports.commit(body)
+                projected = await runtime.project_memory()
+                return JSONResponse({**receipt, 'projectionPending': 'error' in projected}, 200 if receipt['repeated'] else 201)
             if route=='/memory-documents':
                 runtime.documents.check_workspace(runtime.workspace,body.get('path'),nightly=bool(body.get('id')))
                 document=runtime.documents.save(body,owner=True,privacy_revision=body.get('privacyRevision'))
@@ -241,6 +249,11 @@ async def dispatch(runtime, method, path, body=None, query=None):
             if re.fullmatch(r'/goals/[^/]+', route): return JSONResponse(runtime.store.update_goal(id_, {k: body[k] for k in ('title', 'status', 'steps') if k in body}))
             if route == '/settings': return JSONResponse(runtime.nightly_dreams.configure(body))
         if method == 'DELETE':
+            if re.fullmatch(r'/context-import-sources/[^/]+', route):
+                runtime.context_imports.forget(id_)
+                runtime.privacy_epoch += 1
+                projected = await runtime.project_memory()
+                return JSONResponse({'deleted': True, 'projectionPending': 'error' in projected})
             if re.fullmatch(r'/memory-documents/[^/]+',route):
                 result=runtime.documents.remove(id_,body.get('expectedRevision',int(query.get('expectedRevision',-1)))); runtime.privacy_epoch+=1
                 await runtime.project_memory()

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "../../components/controls";
 import { type Api, type Item } from "../../api/client";
 import { text, rows } from "../../lib/knowledge";
+import { useAction } from "../../hooks/useAction";
 import { useData } from "../../hooks/useData";
 import { useResource } from "../../hooks/useResource";
 import { ErrorNotice } from "../../components/ErrorNotice";
@@ -9,11 +10,16 @@ import type { Navigate } from "../../app/navigation";
 
 const kindLabel = (kind: unknown) => {
   const name = text(kind);
-  return ({ message: "Conversation", task: "Task / specialist", workflow: "Workflow", memory: "Saved memory", document: "Memory document", action: "Completed action", tool: "MCP tool result" } as Record<string, string>)[name] || name;
+  return ({ message: "Conversation", task: "Task / specialist", workflow: "Workflow", memory: "Saved memory", document: "Memory document", action: "Completed action", tool: "MCP tool result", import: "Imported context" } as Record<string, string>)[name] || name;
 };
 
 function OriginalSource({ api, id, kind, navigate }: { api: Api; id: string; kind: string; navigate: Navigate }) {
-  const source = useResource(api, `/recall/item?${new URLSearchParams({ kind, id })}`);
+  const imported = kind === "import";
+  const remove = useAction();
+  const [confirmForget, setConfirmForget] = useState(false);
+  const recallPath = `/recall/item?${new URLSearchParams({ kind, id })}`;
+  const importPath = "/context-import-sources/" + encodeURIComponent(id);
+  const source = useResource(api, imported ? importPath : recallPath);
   const selected = source.data;
   return <section className="section-card recall-source" aria-label="Original source">
     <div className="section-heading">
@@ -28,6 +34,27 @@ function OriginalSource({ api, id, kind, navigate }: { api: Api; id: string; kin
       <pre className="break-text">{text(selected.content)}</pre>
       {selected.truncated === true && <p className="section-description">Showing the first 12,000 characters of this source.</p>}
       <small>Source reference: {text(selected.kind)}:{text(selected.id)}</small>
+      {imported && <>
+        <p className="section-description">The pasted source and its references are unverified.</p>
+        <ErrorNotice value={remove.error} />
+        <div className="button-row">
+          {Boolean(selected.documentId) && <Button label="Open imported memory document" onClick={() => navigate("Memory", text(selected.documentId))} />}
+          {Boolean(selected.memoryId) && <Button label="Open existing memory" onClick={() => navigate("History", text(selected.memoryId), "memory")} />}
+          {!confirmForget && <Button label="Forget imported source" onClick={() => setConfirmForget(true)} />}
+          {confirmForget && <>
+            <p>Remove this pasted source and its known derived documents from this workspace?</p>
+            <Button label="Confirm forget imported source" isDisabled={remove.busy} onClick={() => void remove.run(async () => {
+              const result = await api(importPath, undefined, "DELETE");
+              if (result.projectionPending) {
+                await source.reload();
+                throw new Error("Source removed from the database; refresh readable memory files to finish removing the projection.");
+              }
+              navigate("History");
+            })} />
+            <Button label="Cancel" isDisabled={remove.busy} onClick={() => setConfirmForget(false)} />
+          </>}
+        </div>
+      </>}
       {kind === "task" && <Button label="View task" onClick={() => navigate("Tasks", id)} />}
       {kind === "workflow" && <Button label="View workflow" onClick={() => navigate("Workflows", id)} />}
       {["action", "tool"].includes(kind) && <Button label="View activity event" onClick={() => navigate("Activity", id)} />}

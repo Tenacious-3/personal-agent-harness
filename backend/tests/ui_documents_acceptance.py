@@ -95,6 +95,107 @@ class DocumentUIAcceptance(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_import_context_copy_preview_confirm_and_restart(self):
+        def factory(config, store):
+            store.set_setting('nightlyDreamEnabled', False)
+            return Runtime(config, store=store)
+
+        with tempfile.TemporaryDirectory(prefix='harness-context-import-ui-') as folder:
+            root = Path(folder)
+            config = Config(root=root, data_dir=root / '.assistant', port=0, token=TOKEN,
+                            encryption_secret=TOKEN, frontend_dir=ROOT / 'frontend/dist',
+                            browser_channel='chromium')
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                try:
+                    context = browser.new_context(permissions=['clipboard-read', 'clipboard-write'],
+                                                  viewport={'width': 1280, 'height': 1000})
+                    page = context.new_page()
+                    offsite = []
+                    def local_only(route):
+                        if route.request.url.startswith('http://127.0.0.1:'):
+                            route.continue_()
+                        else:
+                            offsite.append(route.request.url)
+                            route.abort()
+                    page.route('**/*', local_only)
+
+                    def connect(origin, destination=''):
+                        page.goto(origin + destination)
+                        page.get_by_label('Workspace access token', exact=True).fill(TOKEN)
+                        page.get_by_role('button', name='Connect workspace', exact=True).click()
+
+                    def open_form():
+                        page.get_by_role('button', name='Open context import').click()
+
+                    payload = json.dumps(dict(formatVersion=1, sourceService='ChatGPT',
+                        scope='One conversation only; other chats are unavailable.', generatedAt=None,
+                        facts=[dict(text='<img data-context-fixture src=x> Cedar provenance.',
+                                    basis='explicit_user_statement', sourceReference='Visible earlier reply'),
+                               dict(text='Deselected amber entry.', basis='inference')]))
+                    with serve(config, factory) as origin:
+                        connect(origin)
+                        page.get_by_role('button', name='Memory', exact=True).click()
+                        open_form()
+                        for provider in ('ChatGPT', 'Claude', 'Other', 'ChatGPT'):
+                            page.get_by_label('Source provider').select_option(provider)
+                            page.get_by_role('button', name='Copy handoff prompt').click()
+                            expect(page.get_by_text('Handoff prompt copied.', exact=True)).to_be_visible()
+                            self.assertIn('sourceService: ' + provider, page.evaluate('navigator.clipboard.readText()'))
+                        page.get_by_label('Source conversation or project label (optional)').fill('Desktop fixture')
+                        page.get_by_label('Pasted handoff').fill(payload)
+                        page.get_by_role('button', name='Preview handoff').click()
+                        expect(page.get_by_text('other chats are unavailable.', exact=False)).to_be_visible()
+                        expect(page.get_by_text('Date: Unknown', exact=True).first).to_be_visible()
+                        page.get_by_label('Edit item 1').fill('Cedar provenance reviewed before saving.')
+                        page.get_by_label('Include item 2').uncheck()
+                        page.get_by_role('button', name='Import 1 item', exact=True).click()
+                        receipt = page.get_by_label('Import receipt')
+                        expect(receipt.get_by_role('heading', name='Context imported')).to_be_visible()
+                        expect(receipt.get_by_role('button', name='Open imported source 1')).to_be_visible()
+                        receipt.get_by_role('button', name='Open imported source 1').click()
+                        original = page.get_by_label('Original source')
+                        expect(original.get_by_text('Visible earlier reply', exact=False)).to_be_visible()
+                        self.assertEqual(page.locator('[data-context-fixture]').count(), 0)
+                        source_hash = page.evaluate('location.hash')
+                        original.get_by_role('button', name='Open imported memory document').click()
+                        expect(page.get_by_label('Memory document content')).to_have_value(
+                            re.compile('Cedar provenance reviewed before saving.'))
+                        self.assertNotIn('Deselected amber', page.locator('body').inner_text())
+
+                        page.set_viewport_size({'width': 390, 'height': 844})
+                        page.goto(origin + '/#/memory')
+                        open_form()
+                        page.get_by_label('Source conversation or project label (optional)').fill('Desktop fixture')
+                        page.get_by_label('Pasted handoff').fill(payload)
+                        page.get_by_role('button', name='Preview handoff').click()
+                        expect(page.get_by_text('This exact handoff already has a receipt.', exact=True)).to_be_visible()
+                        page.get_by_role('button', name='Import 2 items', exact=True).click()
+                        expect(receipt.get_by_role('heading', name='Handoff already imported')).to_be_visible()
+                        self.assertEqual(receipt.get_by_role('button', name=re.compile('Open imported source')).count(), 1)
+
+                        page.get_by_label('Source provider').select_option('Claude')
+                        page.get_by_label('Pasted handoff').fill('## Scope\nOne visible chat.\n## Uncertainties\n- Confirm orchard date')
+                        page.get_by_role('button', name='Preview handoff').click()
+                        expect(page.get_by_role('heading', name='Uncertainties')).to_be_visible()
+                        self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
+                        page.get_by_role('button', name='Import 1 item', exact=True).click()
+                        expect(receipt.get_by_role('heading', name='Context imported')).to_be_visible()
+
+                    config.port = 0
+                    with serve(config, factory) as restarted:
+                        connect(restarted, '/' + source_hash)
+                        original = page.get_by_label('Original source')
+                        expect(original.get_by_text('Visible earlier reply', exact=False)).to_be_visible()
+                        original.get_by_role('button', name='Forget imported source', exact=True).click()
+                        original.get_by_role('button', name='Confirm forget imported source', exact=True).click()
+                        expect(original).to_have_count(0)
+                        page.goto(restarted + '/' + source_hash)
+                        expect(page.get_by_text('Imported source not found', exact=False)).to_be_visible()
+                    self.assertEqual(offsite, [])
+                finally:
+                    browser.close()
+
     def test_agent_documents_owner_review_and_restart(self):
         original_refs = []
 
