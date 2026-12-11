@@ -91,18 +91,38 @@ class ProviderRegistry:
             except ValueError: address = None
             if address and (address.is_link_local or address.is_unspecified or address.is_multicast): raise ValueError('Invalid Home Assistant address')
         return value.rstrip('/')
+    async def provider_status(self, provider):
+        definition = CATALOG[provider]
+        configured = True
+        try:
+            self.base(provider)
+        except ValueError:
+            configured = False
+        record = await asyncio.to_thread(self.vault.load, provider)
+        return dict(provider=provider, **definition, configured=configured, connected=bool(record),
+                    identity=record.get('identity') if record else None, verifiedAt=record.get('verifiedAt') if record else None,
+                    connectionId=record.get('connectionId') if record else None,
+                    statusMeaning='Stored authorization last verified at verifiedAt; not a live permission check')
+
     async def status(self):
-        result = []
-        for provider, definition in CATALOG.items():
-            configured = True
-            try: self.base(provider)
-            except ValueError: configured = False
-            record = await asyncio.to_thread(self.vault.load, provider)
-            result.append(dict(provider=provider, **definition, configured=configured, connected=bool(record),
-                identity=record.get('identity') if record else None, verifiedAt=record.get('verifiedAt') if record else None,
-                connectionId=record.get('connectionId') if record else None,
-                statusMeaning='Stored authorization last verified at verifiedAt; not a live permission check'))
-        return result
+        return [await self.provider_status(provider) for provider in CATALOG]
+
+    async def check_access(self, provider):
+        record = await self._record(provider)
+        if provider == 'homeassistant':
+            await self._identity(provider, record)
+            return
+        if provider == 'shopify':
+            result = await self._request(provider, 'POST', '/api/2026-10/graphql.json', record,
+                                         json={'query': '{products(first:1){nodes{id}}}'}, retry_read=True)
+            if result.get('errors') or not isinstance(result.get('data', {}).get('products', {}).get('nodes'), list):
+                raise ConnectorFailure('permission', 'Storefront product access could not be verified.')
+            return
+        path = '/api/conversations.list' if provider == 'slack' else '/api/v1/timelines/home'
+        result = await self._request(provider, 'GET', path, record, params={'limit': 1}, retry_read=True)
+        entries = result.get('channels') if provider == 'slack' and isinstance(result, dict) else result
+        if not isinstance(entries, list):
+            raise ConnectorFailure('malformed', 'Provider did not return the expected collection.')
     async def _http(self, method, url, token=None, headers=None, *, service='Provider', **kwargs):
         if not self.client: self.client = httpx.AsyncClient(timeout=20, follow_redirects=False, trust_env=False)
         headers = dict(headers or {})

@@ -258,6 +258,21 @@ class MCPRegistry:
         finally:
             for logger in loggers: logger.removeFilter(redactor)
 
+    async def check_catalogue(self, identifier):
+        async with self.lock:
+            connection = self._load(identifier)
+            async with self._session(connection) as session:
+                listed = await session.list_tools()
+                if len(listed.tools) > 20 or listed.nextCursor:
+                    raise ConnectorFailure('malformed', 'MCP returned an unsupported catalogue.')
+                descriptors = [_descriptor(tool, connection['token']) for tool in listed.tools]
+                fingerprints = {tool['name']: tool['fingerprint'] for tool in descriptors}
+                if len(fingerprints) != len(descriptors) or len(_json(descriptors).encode()) > 100000:
+                    raise ConnectorFailure('malformed', 'MCP returned an unsupported catalogue.')
+            if connection['connected']:
+                return fingerprints == {tool['name']: tool['fingerprint'] for tool in connection['tools']}
+            return None
+
     async def discover(self, identifier):
         async with self.lock:
             connection = self._load(identifier)

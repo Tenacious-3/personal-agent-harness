@@ -118,6 +118,11 @@ class MCPUIAcceptance(unittest.TestCase):
                             tools = api.get("/api/mcp").json()["connections"][0]["tools"]
                             self.assertEqual({tool["name"]: tool["access"] for tool in tools}, {"lookup_note": "read", "save_note": "approval"})
                             server_id = api.get("/api/mcp").json()["connections"][0]["id"]
+                            server.get_by_role("button", name="Check MCP catalogue", exact=True).click()
+                            expect(server.get_by_role("region", name="Readiness report")).to_contain_text("MCP accepted a catalogue read.")
+                            expect(page.get_by_label("Access for lookup_note", exact=True)).to_have_value("read")
+                            expect(page.get_by_label("Access for save_note", exact=True)).to_have_value("approval")
+                            self.assertEqual(session.calls, [])
 
                             def propose(summary):
                                 response = api.post("/api/actions", json={"kind": "mcp.call", "summary": summary,

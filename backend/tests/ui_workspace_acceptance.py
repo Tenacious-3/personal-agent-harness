@@ -3,6 +3,7 @@
 Build frontend/dist first; run from backend: python -m tests.ui_workspace_acceptance.
 No real account credentials, external requests or model calls are needed.
 """
+import json
 from pathlib import Path
 import os
 import time
@@ -27,9 +28,20 @@ class WorkspaceUIAcceptance(unittest.TestCase):
                 frontend_dir=ROOT / "frontend/dist", browser_channel="chromium",
                 run_token_reservation=100, daily_token_limit=100000,
             )
+            model_checks = []
+
+            async def runner(config, prompt, context, caps):
+                self.assertEqual((prompt, context), ('Reply with OK.', ''))
+                self.assertTrue(caps.read_only)
+                self.assertFalse(caps.web_search)
+                self.assertIsNone(caps.operate)
+                model_checks.append(prompt)
+                caps.on_usage(3, 2)
+                return 'OK'
+
             def factory(config,store):
                 store.set_setting('nightlyDreamEnabled',False)
-                runtime=Runtime(config,store=store)
+                runtime=Runtime(config,store=store,runner=runner)
                 store.add_message('user','Help me organize the project for this week.')
                 store.add_message('assistant','We can keep the next steps clear: finish the workspace, verify the workflows, and review the results together.')
                 for title in ('Review the launch checklist','Plan the week ahead'):
@@ -90,9 +102,12 @@ class WorkspaceUIAcceptance(unittest.TestCase):
                     self.assertEqual(diagnostics, [])
                     dialog.get_by_role('button', name='Check local runtime', exact=True).click()
                     readiness = dialog.get_by_role('region', name='Readiness report')
-                    expect(readiness).to_contain_text('SQLite accepted a transaction.')
+                    expect(readiness).to_contain_text('SQLite accepted a write transaction and rolled it back.')
                     expect(readiness).to_contain_text('Run the model check to verify access.')
                     self.assertEqual(len(diagnostics), 1)
+                    dialog.get_by_role('button', name='Check provider read access', exact=True).click()
+                    expect(readiness).to_contain_text('No authorization is saved.')
+                    self.assertEqual(model_checks, [])
                     dialog.get_by_role("tab", name="Permissions", exact=True).click()
                     expect(dialog.get_by_text("Review actions before they happen", exact=True)).to_be_visible()
                     dialog.get_by_role("button", name="Review approvals", exact=False).click()
@@ -128,6 +143,35 @@ class WorkspaceUIAcceptance(unittest.TestCase):
                     page.keyboard.press("Escape")
                     expect(dialog).not_to_be_visible()
                     expect(settings).to_be_focused()
+                    settings.click()
+                    dialog.get_by_role('tab', name='Connectors', exact=True).click()
+                    before_confirmation = len(diagnostics)
+                    trigger = dialog.get_by_role('button', name='Check model (uses model tokens)', exact=True)
+                    trigger.click()
+                    confirmation = dialog.get_by_role('region', name='Confirm model usage')
+                    expect(confirmation).to_contain_text('may incur a charge')
+                    self.assertEqual(len(diagnostics), before_confirmation)
+                    self.assertEqual(model_checks, [])
+                    confirmation.get_by_role('button', name='Cancel model check').click()
+                    expect(confirmation).to_have_count(0)
+                    trigger.click()
+                    with page.expect_response(lambda response: response.url.endswith('/api/readiness')) as receipt:
+                        confirmation.get_by_role('button', name='Run paid model check', exact=True).click()
+                    model_report = receipt.value.json()
+                    expect(readiness).to_contain_text('3 input tokens')
+                    self.assertEqual(model_checks, ['Reply with OK.'])
+                    readiness.get_by_text('Review diagnostic export').click()
+                    with page.expect_download() as download:
+                        readiness.get_by_role('button', name='Download readiness report', exact=True).click()
+                    exported = json.loads(Path(download.value.path()).read_text(encoding='utf-8'))
+                    self.assertEqual(exported, model_report)
+                    self.assertNotIn('synthetic-model-no-network', json.dumps(exported))
+                    self.assertNotIn(TOKEN, json.dumps(exported))
+                    readiness.get_by_role('button', name='Open diagnostic in Activity', exact=True).click()
+                    expect(dialog).not_to_be_visible()
+                    expect(page.get_by_role('heading', name='runtime.readiness', exact=True)).to_be_visible()
+                    expect(page.get_by_text(model_report['usage']['runId'], exact=False)).to_be_visible()
+                    self.assertIn(model_report['eventId'], page.url)
                     self.assertEqual(errors, [])
                     self.assertEqual(external, [], "Settings must not fetch remote documentation or account content")
                 finally:

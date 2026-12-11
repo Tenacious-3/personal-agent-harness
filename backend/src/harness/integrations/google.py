@@ -360,13 +360,13 @@ class GoogleConnector:
         except ValueError:
             return None
 
-    async def list_events(self, start: str, end: str) -> dict[str, Any]:
+    async def list_events(self, start: str, end: str, *, max_results: int = 50) -> dict[str, Any]:
         s, e = self._parse_time(start), self._parse_time(end)
         if not s or not e or s >= e:
             raise ValueError("Provide a valid calendar time range with UTC offsets")
         params = {"timeMin": s.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                   "timeMax": e.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-                  "singleEvents": "true", "orderBy": "startTime", "maxResults": "50"}
+                  "singleEvents": "true", "orderBy": "startTime", "maxResults": str(max(1, min(50, max_results)))}
         return await self._api("https://www.googleapis.com/calendar/v3/calendars/primary/events?" + urlencode(params), required_scope=CALENDAR_SCOPE)
 
     async def send_mail(self, input: dict[str, Any], *, binding=None) -> dict[str, Any]:

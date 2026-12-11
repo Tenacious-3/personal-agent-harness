@@ -8,10 +8,10 @@ import { Card, Status, Feedback, Refresh } from "../../components/ui";
 import { ProviderConnections } from "../connections/ProviderConnections";
 import { GoogleSheets } from "./GoogleSheets";
 import { MCPConnections } from "./MCPConnections";
-import { type View } from "../../app/navigation";
+import type { Navigate } from "../../app/navigation";
 import { Readiness } from "./Readiness";
 
-export function Connections({ api, runtime, navigate }: { api: Api; runtime: Item; navigate: (view: View) => void }) {
+export function Connections({ api, runtime, navigate }: { api: Api; runtime: Item; navigate: Navigate }) {
   const resource = useResource(api, "/connections");
   const action = useAction(resource.reload);
   const [authUrl, setAuthUrl] = useState("");
@@ -106,8 +106,8 @@ export function Connections({ api, runtime, navigate }: { api: Api; runtime: Ite
       {Boolean(google.connected && identity.id && capabilities.sheets) &&
         <GoogleSheets key={txt(google.connectionId)} api={api} google={google} openApprovals={() => navigate("Approvals")} />}
       <ProviderConnections api={api} />
-      <MCPConnections api={api} />
-      <Readiness api={api} />
+      <MCPConnections api={api} navigate={navigate} />
+      <Readiness api={api} navigate={navigate} />
       <Card title="Runtime capabilities">
         <p className="section-description">
           Only capabilities reported by this runtime are listed. Additional

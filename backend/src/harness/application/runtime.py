@@ -194,9 +194,9 @@ class Runtime:
             self.chat_turns.stop(identifier, 'cancelled', 'Reply cancelled before generation.')
         return self.chat_turns.get(identifier)
 
-    async def model(self, prompt, context, task=None, read_only=False, no_tools=False, chat_turn_id=None):
+    async def model(self, prompt, context, task=None, read_only=False, no_tools=False, chat_turn_id=None, *, diagnostic_run_id=None):
         if not self.config.api_key: raise ValueError('Configure OPENAI_API_KEY in .dev.vars')
-        run_id = str(uuid4()); key = task['id'] if task else run_id
+        run_id = diagnostic_run_id or str(uuid4()); key = task['id'] if task else run_id
         receipt = {'runId': run_id}
         self.store.reserve_usage(run_id, self.config.daily_token_limit, self.config.run_token_reservation)
         if chat_turn_id:
@@ -248,7 +248,8 @@ class Runtime:
             self.store.append_event('run.completed', receipt, task['id'] if task else None)
             return result
         except BaseException as error:
-            self.store.append_event('run.failed', {**receipt, 'message': safe_error(error)}, task['id'] if task else None)
+            message = 'The model readiness call did not complete.' if diagnostic_run_id else safe_error(error)
+            self.store.append_event('run.failed', {**receipt, 'message': message}, task['id'] if task else None)
             raise
         finally:
             if not recorded: self.store.fail_usage(run_id)

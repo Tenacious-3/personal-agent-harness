@@ -47,6 +47,16 @@ class MCPTests(OfflineAsyncCase):
         self.assertNotIn('token', json.dumps(await self.registry.status()))
         self.session.call_tool.assert_awaited_once_with('lookup', {'key': 'one'})
 
+    async def test_readiness_checks_catalogue_without_mutating_existing_grants(self):
+        self.assertIsNone(await self.registry.check_catalogue(self.id))
+        await self.grant()
+        before = self.store.db.execute('SELECT envelope FROM mcp_connections').fetchone()[0]
+        self.assertTrue(await self.registry.check_catalogue(self.id))
+        self.tool.description = 'Changed authorization meaning'
+        self.assertFalse(await self.registry.check_catalogue(self.id))
+        self.assertEqual(self.store.db.execute('SELECT envelope FROM mcp_connections').fetchone()[0], before)
+        self.session.call_tool.assert_not_awaited()
+
     async def test_arguments_and_remote_schema_changes_block_execution(self):
         await self.grant()
         with self.assertRaisesRegex(ValueError, 'schema'): await self.registry.call_read(self.id, 'lookup', {'unexpected': True})
