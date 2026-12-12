@@ -127,7 +127,13 @@ class SessionUIAcceptance(unittest.TestCase):
             while not release.is_set():
                 await asyncio.sleep(0.05)
             caps.on_usage(3, 3)
-            return 'Durable browser reply'
+            return ('## Durable browser reply\n\n'
+                    '- **First item** with `inline code`\n'
+                    '- [Read the guide](https://example.com/guide)\n\n'
+                    '| Step | State |\n| --- | --- |\n| Review | Ready |\n\n'
+                    '```text\nexample output\n```\n\n'
+                    '![External figure](https://example.com/figure.png)\n\n'
+                    '<div>Untrusted HTML</div>')
 
         def factory(config, store):
             store.set_setting('nightlyDreamEnabled', False)
@@ -168,7 +174,15 @@ class SessionUIAcceptance(unittest.TestCase):
                     page.reload()
                     expect(log).to_contain_text('Working on it.')
                     release.set()
-                    expect(log.get_by_text('Durable browser reply', exact=True)).to_be_visible()
+                    expect(log.get_by_role('heading', name='Durable browser reply', exact=True)).to_be_visible()
+                    expect(log.locator('li strong')).to_have_text('First item')
+                    expect(log.locator('li code')).to_have_text('inline code')
+                    expect(log.get_by_role('link', name='Read the guide')).to_have_attribute('href', 'https://example.com/guide')
+                    expect(log.get_by_role('cell', name='Ready')).to_be_visible()
+                    expect(log.locator('pre code')).to_contain_text('example output')
+                    expect(log.get_by_text('External figure', exact=True)).to_be_visible()
+                    expect(log.locator('img')).to_have_count(0)
+                    expect(log).not_to_contain_text('Untrusted HTML')
                     expect(log.get_by_text('Reconnect browser reply', exact=True)).to_have_count(1)
 
                     composer.fill('Cancel browser reply')
@@ -334,7 +348,10 @@ class SessionUIAcceptance(unittest.TestCase):
                             self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"))
                             page.set_viewport_size({"width": 1280, "height": 900})
 
-                            page.evaluate("sessionStorage.setItem('assistant.currentChat', 'missing-workspace-session')")
+                            page.evaluate("id => sessionStorage.setItem('assistant.currentChat', id)", first_id)
+                            page.get_by_role('navigation', name='Main navigation').get_by_role(
+                                'button', name='Chat', exact=True).click()
+                            expect(selector).to_have_value('legacy')
                             page.reload()
                             expect(selector).to_have_value("legacy")
                             expect(log.locator(".message")).to_have_count(50)

@@ -122,7 +122,7 @@ export function App() {
       <span className="login-footer">Your workspace. Your context. Your control.</span>
     </main>:<DraftContext.Provider value={workspaceDrafts}><WorkspaceShell api={api} runtime={runtime} view={view} onNavigate={setView} mode={mode} onModeChange={setMode} onDisconnect={disconnect}>
       {destination.error&&<div role="alert" className="error">{destination.error}</div>}
-      {view==="Chat"&&<Chat api={api} model={txt(runtime.model)||"GPT-6 Luna"}/>}
+      {view==="Chat"&&<Chat api={api} model={txt(runtime.model)||"GPT-6 Luna"} sessionId={id} onSelect={sessionId=>setView("Chat",sessionId)}/>}
       <div className={view==="Chat"?"workspace-hidden":"workspace-page-content"}>
         {view==="Goals"&&<Goals api={api}/>}
         {view==="Memory"&&<Memory api={api} documentId={id} navigate={setView}/>}

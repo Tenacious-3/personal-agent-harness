@@ -1,17 +1,22 @@
 import { useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Button } from "../../components/controls";
 import { ApiError, type Api, type Item } from "../../api/client";
 import { txt, list, obj } from "../../lib/format";
 import { Feedback } from "../../components/ui";
 import { useDraft } from "../../lib/drafts";
 
-const selectionKey = "assistant.currentChat";
 const activeTurn = (turn: Item | null) => turn?.status === "queued" || turn?.status === "running";
-function savedSelection() {
-  try { return sessionStorage.getItem(selectionKey) || ""; } catch { return ""; }
-}
+const markdownPlugins = [remarkGfm];
+const markdownComponents = { img: ({ alt }: { alt?: string }) => alt || null };
 
-export function Chat({ api, model }: { api: Api; model: string }) {
+export function Chat({ api, model, sessionId, onSelect }: {
+  api: Api;
+  model: string;
+  sessionId?: string;
+  onSelect: (id?: string) => void;
+}) {
   const [sessions, setSessions] = useState<Item[]>([]);
   const [modelConfigured, setModelConfigured] = useState(true);
   const [selected, setSelected] = useState("");
@@ -71,7 +76,7 @@ export function Chat({ api, model }: { api: Api; model: string }) {
         setSessions(available);
         setModelConfigured(data.modelConfigured !== false);
         setSelected((previous) => {
-          const preferred = previous || savedSelection();
+          const preferred = archived ? previous : sessionId ?? "";
           return available.some((session) => session.id === preferred)
             ? preferred
             : txt(available.find((session) => session.id === data.defaultSessionId)?.id ?? available[0]?.id);
@@ -80,7 +85,7 @@ export function Chat({ api, model }: { api: Api; model: string }) {
       .catch((reason: unknown) => { if (!stale) setError(reason instanceof Error ? reason.message : String(reason)); })
       .finally(() => { if (!stale) setLoadingSessions(false); });
     return () => { stale = true; };
-  }, [api, archived, revision]);
+  }, [api, archived, revision, sessionId]);
 
   useEffect(() => {
     setMessages([]);
@@ -91,7 +96,6 @@ export function Chat({ api, model }: { api: Api; model: string }) {
     setCopied("");
     setLoadedSelection("");
     if (!selected) return;
-    try { sessionStorage.setItem(selectionKey, selected); } catch {}
     scrollToEnd.current = true;
   }, [api, selected]);
 
@@ -182,6 +186,7 @@ export function Chat({ api, model }: { api: Api; model: string }) {
     if (!valid()) return;
     setSessions((previous) => [session, ...previous]);
     setSelected(txt(session.id));
+    onSelect(txt(session.id));
     setArchived(false);
     setSearch("");
     setChatsOpen(false);
@@ -209,7 +214,12 @@ export function Chat({ api, model }: { api: Api; model: string }) {
   const filteredSessions = sessions.filter((session) => txt(session.title).toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()));
   const mainChat = filteredSessions.find((session) => session.id === "legacy");
   const sideChats = filteredSessions.filter((session) => session.id !== "legacy");
-  const openSession = (id: string) => { setError(""); setSelected(id); setChatsOpen(false); };
+  const openSession = (id: string) => {
+    setError("");
+    setSelected(id);
+    if (!archived) onSelect(id === "legacy" ? undefined : id);
+    setChatsOpen(false);
+  };
   const copyMessage = async (message: Item, index: number) => {
     try {
       await navigator.clipboard.writeText(txt(message.content ?? message.text));
@@ -271,7 +281,11 @@ export function Chat({ api, model }: { api: Api; model: string }) {
             </div> : messages.map((message, index) => (
               <article className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={txt(message.id) || index}>
                 <span className="message-avatar">{message.role === "user" ? "Y" : "✳"}</span>
-                <div className="message-body"><div className="message-author">{message.role === "user" ? "You" : "Assistant"}</div><div className="message-bubble"><p>{txt(message.content ?? message.text)}</p></div>
+                <div className="message-body"><div className="message-author">{message.role === "user" ? "You" : "Assistant"}</div>
+                  <div className="message-bubble">
+                    {message.role === "user" ? <p>{txt(message.content ?? message.text)}</p> :
+                      <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} components={markdownComponents} skipHtml>{txt(message.content ?? message.text)}</Markdown></div>}
+                  </div>
                   <button className="message-copy" type="button" aria-label={`Copy ${message.role === "user" ? "your" : "assistant"} message ${index + 1}`} disabled={disabled} onClick={() => void copyMessage(message, index)}>{copied === (txt(message.id) || String(index)) ? "Copied" : "Copy"}</button>
                 </div>
               </article>
